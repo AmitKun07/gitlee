@@ -1,0 +1,95 @@
+name: Gitlee CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+
+jobs:
+  frontend:
+    name: Frontend (Lint, Typecheck, Build)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run build
+
+  backend:
+    name: Backend (Ruff, Pytest, Alembic)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: gitlee
+          POSTGRES_PASSWORD: gitlee
+          POSTGRES_DB: gitlee
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U gitlee -d gitlee"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: ruff check app tests alembic
+      - run: alembic upgrade head
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_USER: gitlee
+          POSTGRES_PASSWORD: gitlee
+          POSTGRES_DB: gitlee
+      - run: pytest -v
+        env:
+          POSTGRES_HOST: localhost
+          REDIS_URL: redis://localhost:6379/0
+
+  mcp-server:
+    name: MCP Server (Ruff, Pytest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mcp-server
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -r requirements.txt
+      - run: ruff check app tests
+      - run: pytest -v
+
+  docker:
+    name: Docker Compose Validation
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker compose config -q
