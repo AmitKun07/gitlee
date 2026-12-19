@@ -1,0 +1,1 @@
+export default function Analytics(){return <div className="content"><p className="eyebrow">TRENDS & INSIGHTS</p><h1>Analytics</h1><article className="card"><h3>Developer activity</h3><div className="empty">Analytics will be available when a profile is connected.</div></article></div>}

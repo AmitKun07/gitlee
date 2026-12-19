@@ -1,0 +1,1 @@
+export default function Profile(){return <div className="content"><p className="eyebrow">YOUR IDENTITY</p><h1>Developer profile</h1><article className="card"><div className="empty">No developer profile connected yet.</div></article></div>}
