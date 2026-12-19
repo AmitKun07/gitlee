@@ -1,0 +1,15 @@
+export { ApiClient, apiClient, apiRequest } from "@/lib/api/client";
+export type { ApiClientConfig, ApiRequestOptions, QueryParams, QueryParamValue } from "@/lib/api/client";
+export { DEFAULT_REQUEST_TIMEOUT_MS, getApiBaseUrl, resolveApiUrl } from "@/lib/api/config";
+export {
+  ApiError,
+  classifyHttpStatus,
+  extractBackendErrorDetail,
+  formatApiError,
+  isApiError,
+  isProviderUnavailableError,
+  isRetryableApiError,
+  isValidationApiError,
+  parseRetryAfterSeconds,
+} from "@/lib/api/errors";
+export type { ApiErrorOptions } from "@/lib/api/errors";

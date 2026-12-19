@@ -1,0 +1,218 @@
+import assert from "node:assert/strict";
+import { afterEach, describe, it } from "node:test";
+import {
+  ApiClient,
+  ApiError,
+  formatApiError,
+  getApiBaseUrl,
+  isProviderUnavailableError,
+  isRetryableApiError,
+  isValidationApiError,
+  resolveApiUrl,
+} from "@/lib/api";
+
+const originalEnvBase = process.env.NEXT_PUBLIC_API_BASE_URL;
+const originalEnvLegacy = process.env.NEXT_PUBLIC_API_URL;
+
+afterEach(() => {
+  if (originalEnvBase === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
+  else process.env.NEXT_PUBLIC_API_BASE_URL = originalEnvBase;
+
+  if (originalEnvLegacy === undefined) delete process.env.NEXT_PUBLIC_API_URL;
+  else process.env.NEXT_PUBLIC_API_URL = originalEnvLegacy;
+});
+
+describe("API config and URL helpers", () => {
+  it("prefers NEXT_PUBLIC_API_BASE_URL over NEXT_PUBLIC_API_URL", () => {
+    process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.gitlee.dev/";
+    process.env.NEXT_PUBLIC_API_URL = "http://legacy.gitlee.dev";
+    assert.equal(getApiBaseUrl(), "https://api.gitlee.dev");
+  });
+
+  it("serializes and sorts query parameters cleanly without empty values", () => {
+    const url = resolveApiUrl("/api/v1/leetcode/neal%20wu/submissions", {
+      baseUrl: "http://api.example.test",
+      params: {
+        status: "Accepted",
+        limit: 10,
+        offset: 0,
+        difficulty: undefined,
+        empty: "",
+      },
+    });
+    assert.equal(
+      url,
+      "http://api.example.test/api/v1/leetcode/neal%20wu/submissions?limit=10&offset=0&status=Accepted",
+    );
+  });
+});
+
+describe("ApiClient HTTP methods and error handling", () => {
+  it("executes GET, POST, PATCH, DELETE requests with headers and JSON payloads", async () => {
+    const calls: Array<{ url: string; method: string; body?: string; contentType?: string | null }> =
+      [];
+
+    const client = new ApiClient({
+      baseUrl: "http://mock.gitlee.local",
+      fetchImpl: async (input, init) => {
+        const headers = new Headers(init?.headers);
+        calls.push({
+          url: String(input),
+          method: init?.method ?? "GET",
+          body: typeof init?.body === "string" ? init.body : undefined,
+          contentType: headers.get("Content-Type"),
+        });
+        if (init?.method === "DELETE") {
+          return new Response(null, { status: 204 });
+        }
+        return new Response(JSON.stringify({ ok: true }), {
+          status: 200,
+          headers: { "Content-Type": "application/json" },
+        });
+      },
+    });
+
+    assert.deepEqual(
+      await client.get<{ ok: boolean }>("/api/v1/profiles/amit", { params: { expand: true } }),
+      { ok: true },
+    );
+    await client.post("/api/v1/profiles", { display_name: "Amit" });
+    await client.patch("/api/v1/profiles/amit", { timezone: "Asia/Kolkata" });
+    const empty = await client.delete<void>("/api/v1/profiles/amit/github");
+
+    assert.equal(empty, undefined);
+    assert.equal(calls[0]?.url, "http://mock.gitlee.local/api/v1/profiles/amit?expand=true");
+    assert.equal(calls[1]?.method, "POST");
+    assert.equal(calls[1]?.contentType, "application/json");
+    assert.equal(calls[1]?.body, '{"display_name":"Amit"}');
+    assert.equal(calls[2]?.method, "PATCH");
+    assert.equal(calls[3]?.method, "DELETE");
+  });
+
+  it("handles HTTP errors (404, 409, 422 validation list, 429 Retry-After, 503)", async () => {
+    const responses = [
+      new Response(JSON.stringify({ detail: "Developer profile 'x' not found" }), { status: 404 }),
+      new Response(JSON.stringify({ detail: "Slug already exists" }), { status: 409 }),
+      new Response(
+        JSON.stringify({
+          detail: [{ loc: ["body", "timezone"], msg: "Invalid timezone", type: "value_error" }],
+        }),
+        { status: 422 },
+      ),
+      new Response(JSON.stringify({ detail: "Slow down" }), {
+        status: 429,
+        headers: { "Retry-After": "12" },
+      }),
+      new Response("Service Unavailable", { status: 503 }),
+    ];
+
+    let idx = 0;
+    const client = new ApiClient({
+      baseUrl: "http://mock.gitlee.local",
+      fetchImpl: async () => responses[idx++]!,
+    });
+
+    await assert.rejects(
+      () => client.get("/api/v1/profiles/x"),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.status === 404 &&
+        err.category === "not_found" &&
+        err.message.includes("not found") &&
+        !isRetryableApiError(err),
+    );
+
+    await assert.rejects(
+      () => client.post("/api/v1/profiles", {}),
+      (err: unknown) => err instanceof ApiError && err.status === 409 && err.category === "conflict",
+    );
+
+    await assert.rejects(
+      () => client.patch("/api/v1/profiles/amit", {}),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.status === 422 &&
+        err.category === "validation" &&
+        err.message.includes("timezone: Invalid timezone") &&
+        isValidationApiError(err) &&
+        !isRetryableApiError(err),
+    );
+
+    await assert.rejects(
+      () => client.get("/api/v1/github/octocat/profile"),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.status === 429 &&
+        err.category === "rate_limit" &&
+        err.retryAfterSeconds === 12 &&
+        isRetryableApiError(err) &&
+        formatApiError(err).includes("retry after 12s"),
+    );
+
+    await assert.rejects(
+      () => client.get("/api/v1/leetcode/neal_wu/profile"),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.status === 503 &&
+        err.category === "unavailable" &&
+        isProviderUnavailableError(err) &&
+        isRetryableApiError(err),
+    );
+  });
+
+  it("handles invalid JSON, network failures, timeouts, and AbortSignal cancellation", async () => {
+    const badJsonClient = new ApiClient({
+      baseUrl: "http://mock.gitlee.local",
+      fetchImpl: async () => new Response("<html>not json</html>", { status: 200 }),
+    });
+    await assert.rejects(
+      () => badJsonClient.get("/api/v1/health"),
+      (err: unknown) => err instanceof ApiError && err.category === "parse_error",
+    );
+
+    const networkClient = new ApiClient({
+      baseUrl: "http://mock.gitlee.local",
+      fetchImpl: async () => {
+        throw new TypeError("Failed to fetch");
+      },
+    });
+    await assert.rejects(
+      () => networkClient.get("/api/v1/health"),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.category === "network" &&
+        isRetryableApiError(err),
+    );
+
+    const slowClient = new ApiClient({
+      baseUrl: "http://mock.gitlee.local",
+      timeoutMs: 25,
+      fetchImpl: async (_, init) =>
+        new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        }),
+    });
+    await assert.rejects(
+      () => slowClient.get("/api/v1/health"),
+      (err: unknown) =>
+        err instanceof ApiError &&
+        err.category === "timeout" &&
+        isRetryableApiError(err),
+    );
+
+    const controller = new AbortController();
+    const cancelClient = new ApiClient({
+      baseUrl: "http://mock.gitlee.local",
+      fetchImpl: async (_, init) =>
+        new Promise<Response>((_, reject) => {
+          init?.signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")));
+        }),
+    });
+    const pending = cancelClient.get("/api/v1/health", { signal: controller.signal });
+    controller.abort();
+    await assert.rejects(
+      () => pending,
+      (err: unknown) => err instanceof ApiError && err.category === "aborted" && !isRetryableApiError(err),
+    );
+  });
+});
