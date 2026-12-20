@@ -1,6 +1,10 @@
+import logging
+
 from redis.asyncio import Redis
 
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 class RedisManager:
@@ -29,7 +33,8 @@ class RedisManager:
             pong = await client.ping()
             return bool(pong), None if pong else "Redis PING returned falsy"
         except Exception as exc:
-            return False, str(exc)
+            logger.warning("Redis health check failed: %s", type(exc).__name__)
+            return False, f"Redis unavailable ({type(exc).__name__})"
 
     async def close(self) -> None:
         """Close the async Redis client connection pool."""

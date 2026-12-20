@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import get_current_session
 from app.cache.store import CacheStore
 from app.db.session import get_db_session
 from app.integrations.base import (
@@ -23,6 +24,7 @@ from app.integrations.leetcode.adapters import (
     LeetCodeProfileAdapterProtocol,
     LeetCodeStatisticsAdapterProtocol,
 )
+from app.models.session import AnonymousSession
 from app.repositories.activity import (
     DailyActivityRepository,
     GitHubActivityRepository,
@@ -33,6 +35,7 @@ from app.repositories.exceptions import (
     DuplicateProfileError,
     ProfileNotFoundError,
     ProviderOwnershipConflictError,
+    SessionQuotaExceededError,
 )
 from app.repositories.profile import ProfileRepository
 from app.schemas.common import PlatformType
@@ -48,10 +51,13 @@ from app.services.profile import ProfileService
 router = APIRouter(prefix="/profiles", tags=["profiles"])
 
 
-def get_profile_service(session: AsyncSession = Depends(get_db_session)) -> ProfileService:
-    """Provide ProfileService wired with repository, Redis cache, and ActivityService."""
+def get_profile_service(
+    session: AsyncSession = Depends(get_db_session),
+    current_session: AnonymousSession = Depends(get_current_session),
+) -> ProfileService:
+    """Provide ProfileService scoped strictly to the active anonymous browser session."""
     cache = CacheStore()
-    profile_repo = ProfileRepository(session)
+    profile_repo = ProfileRepository(session, session_scope_id=current_session.id)
     activity_service = ActivityService(
         profile_repo=profile_repo,
         github_activity_repo=GitHubActivityRepository(session),
@@ -107,6 +113,18 @@ def _raise_provider_http_error(exc: IntegrationError) -> None:
     ) from exc
 
 
+@router.get(
+    "",
+    response_model=list[DeveloperProfileResponse],
+    summary="List developer profiles owned by the active session",
+)
+async def list_profiles(
+    service: ProfileService = Depends(get_profile_service),
+) -> list[DeveloperProfileResponse]:
+    """Return all Gitlee developer profiles scoped to the current anonymous session."""
+    return await service.list_developer_profiles()
+
+
 @router.post(
     "",
     response_model=DeveloperProfileResponse,
@@ -132,6 +150,9 @@ async def create_profile(
     except DuplicateProfileError as exc:
         await session.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SessionQuotaExceededError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
 
 
 @router.get(
@@ -224,6 +245,9 @@ async def link_github(
     except ProviderOwnershipConflictError as exc:
         await session.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SessionQuotaExceededError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
     except IntegrationError as exc:
         await session.rollback()
         _raise_provider_http_error(exc)
@@ -261,6 +285,9 @@ async def link_leetcode(
     except ProviderOwnershipConflictError as exc:
         await session.rollback()
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except SessionQuotaExceededError as exc:
+        await session.rollback()
+        raise HTTPException(status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)) from exc
     except IntegrationError as exc:
         await session.rollback()
         _raise_provider_http_error(exc)

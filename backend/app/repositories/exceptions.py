@@ -12,3 +12,7 @@ class DuplicateProfileError(RepositoryError):
 
 class ProviderOwnershipConflictError(RepositoryError):
     """Raised when a provider account is already linked or developer already has one."""
+
+
+class SessionQuotaExceededError(RepositoryError):
+    """Raised when an anonymous browser session exceeds its resource quota."""

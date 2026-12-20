@@ -4,6 +4,7 @@ from uuid import UUID, uuid4
 
 from app.cache.keys import CacheKeys, CacheTTL
 from app.cache.store import CacheStore
+from app.core.config import Settings, get_settings
 from app.integrations.github.adapters import GitHubProfileAdapterProtocol
 from app.integrations.leetcode.adapters import (
     LeetCodeProfileAdapterProtocol,
@@ -12,7 +13,11 @@ from app.integrations.leetcode.adapters import (
 from app.models.github import GitHubProfile
 from app.models.leetcode import LeetCodeProfile
 from app.models.profile import DeveloperProfile
-from app.repositories.exceptions import ProfileNotFoundError, ProviderOwnershipConflictError
+from app.repositories.exceptions import (
+    ProfileNotFoundError,
+    ProviderOwnershipConflictError,
+    SessionQuotaExceededError,
+)
 from app.repositories.interfaces import ProfileRepositoryProtocol
 from app.schemas.common import LeetCodeStatsRecord, PlatformType
 from app.schemas.profile import (
@@ -105,11 +110,17 @@ class ProfileService:
         cache: CacheStore | None = None,
         ttl: CacheTTL | None = None,
         activity_service: "ActivityService | None" = None,
+        settings: Settings | None = None,
     ) -> None:
         self._repository = repository
         self._cache = cache
         self._ttl = ttl or CacheTTL()
         self._activity_service = activity_service
+        self._settings = settings or get_settings()
+
+    def _session_id(self) -> UUID | None:
+        val = getattr(self._repository, "session_scope_id", None)
+        return val if isinstance(val, UUID) else None
 
     async def _invalidate_profile_caches(
         self,
@@ -120,20 +131,34 @@ class ProfileService:
     ) -> None:
         if self._cache is None:
             return
-        await self._cache.delete(CacheKeys.developer_profile(profile.slug))
-        await self._cache.delete(CacheKeys.developer_profile_by_id(profile.id))
+        sid = self._session_id()
+        await self._cache.delete(CacheKeys.developer_profile(profile.slug, session_id=sid))
+        await self._cache.delete(CacheKeys.developer_profile_by_id(profile.id, session_id=sid))
         if profile.github_profile is not None:
             await self._cache.delete(
-                CacheKeys.profile_lookup("github", profile.github_profile.username)
+                CacheKeys.profile_lookup("github", profile.github_profile.username, session_id=sid)
             )
         if profile.leetcode_profile is not None:
             await self._cache.delete(
-                CacheKeys.profile_lookup("leetcode", profile.leetcode_profile.username)
+                CacheKeys.profile_lookup(
+                    "leetcode", profile.leetcode_profile.username, session_id=sid
+                )
             )
         if extra_github_username:
-            await self._cache.delete(CacheKeys.profile_lookup("github", extra_github_username))
+            await self._cache.delete(
+                CacheKeys.profile_lookup("github", extra_github_username, session_id=sid)
+            )
         if extra_leetcode_username:
-            await self._cache.delete(CacheKeys.profile_lookup("leetcode", extra_leetcode_username))
+            await self._cache.delete(
+                CacheKeys.profile_lookup("leetcode", extra_leetcode_username, session_id=sid)
+            )
+        for pattern in CacheKeys.comparison_patterns(profile.slug, session_id=sid):
+            await self._cache.delete_pattern(pattern)
+        await self._cache.delete_pattern(CacheKeys.analytics_pattern(profile.slug, session_id=sid))
+        await self._cache.delete_pattern(
+            CacheKeys.intelligence_pattern(profile.slug, session_id=sid)
+        )
+        await self._cache.delete_pattern(CacheKeys.ai_pattern(profile.slug, session_id=sid))
 
     async def _generate_unique_slug(self, display_name: str) -> str:
         base = slugify_display_name(display_name)
@@ -145,6 +170,11 @@ class ProfileService:
                 return candidate
         return f"{base}-{uuid4().hex[:8]}"
 
+    async def list_developer_profiles(self) -> list[DeveloperProfileResponse]:
+        """List all developer profiles owned by the active browser session."""
+        rows = await self._repository.list_for_session()
+        return [_to_developer_profile_response(row) for row in rows]
+
     async def create_developer_profile(
         self,
         *,
@@ -155,6 +185,14 @@ class ProfileService:
         bio: str | None = None,
     ) -> DeveloperProfileResponse:
         """Create a unified Gitlee developer profile with collision-safe slug handling."""
+        sid = self._session_id()
+        if sid is not None:
+            existing_count = await self._repository.count_for_session()
+            if existing_count >= self._settings.gitlee_session_max_profiles:
+                raise SessionQuotaExceededError(
+                    "Session profile quota reached "
+                    f"(max {self._settings.gitlee_session_max_profiles})."
+                )
         resolved_slug = slug.lower() if slug else await self._generate_unique_slug(display_name)
         profile = await self._repository.create_profile(
             slug=resolved_slug,
@@ -172,7 +210,7 @@ class ProfileService:
 
     async def get_developer_profile_by_slug(self, slug: str) -> DeveloperProfileResponse | None:
         """Retrieve an aggregated DeveloperProfile by slug, using Redis cache when configured."""
-        cache_key = CacheKeys.developer_profile(slug)
+        cache_key = CacheKeys.developer_profile(slug, session_id=self._session_id())
         if self._cache is not None:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
@@ -195,7 +233,7 @@ class ProfileService:
         self, profile_id: UUID
     ) -> DeveloperProfileResponse | None:
         """Retrieve an aggregated DeveloperProfile by UUID, using Redis cache."""
-        cache_key = CacheKeys.developer_profile_by_id(profile_id)
+        cache_key = CacheKeys.developer_profile_by_id(profile_id, session_id=self._session_id())
         if self._cache is not None:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
@@ -218,7 +256,7 @@ class ProfileService:
         self, provider: PlatformType, username: str
     ) -> DeveloperProfileResponse | None:
         """Resolve a linked GitHub or LeetCode username to its Gitlee DeveloperProfile."""
-        cache_key = CacheKeys.profile_lookup(provider, username)
+        cache_key = CacheKeys.profile_lookup(provider, username, session_id=self._session_id())
         if self._cache is not None:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
@@ -293,6 +331,14 @@ class ProfileService:
                 f"Developer '{slug}' already has GitHub account "
                 f"'{profile.github_profile.username}' linked"
             )
+        sid = self._session_id()
+        if sid is not None and profile.github_profile is None:
+            links_count = await self._repository.count_provider_links_for_session()
+            if links_count >= self._settings.gitlee_session_max_provider_links:
+                raise SessionQuotaExceededError(
+                    "Session provider link quota reached "
+                    f"(max {self._settings.gitlee_session_max_provider_links})."
+                )
 
         existing_provider = await self._repository.get_github_profile_by_username(cleaned_username)
         if (
@@ -339,6 +385,14 @@ class ProfileService:
                 f"Developer '{slug}' already has LeetCode account "
                 f"'{profile.leetcode_profile.username}' linked"
             )
+        sid = self._session_id()
+        if sid is not None and profile.leetcode_profile is None:
+            links_count = await self._repository.count_provider_links_for_session()
+            if links_count >= self._settings.gitlee_session_max_provider_links:
+                raise SessionQuotaExceededError(
+                    "Session provider link quota reached "
+                    f"(max {self._settings.gitlee_session_max_provider_links})."
+                )
 
         existing_provider = await self._repository.get_leetcode_profile_by_username(
             cleaned_username
@@ -408,7 +462,7 @@ class ProfileService:
 
     async def get_github_profile(self, username: str) -> GitHubProfileResponse | None:
         """Retrieve a linked GitHubProfile by GitHub username using Redis cache."""
-        cache_key = CacheKeys.github_profile(username)
+        cache_key = CacheKeys.github_profile(username, session_id=self._session_id())
         if self._cache is not None:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
@@ -428,7 +482,7 @@ class ProfileService:
 
     async def get_leetcode_profile(self, username: str) -> LeetCodeProfileResponse | None:
         """Retrieve a linked LeetCodeProfile by username using Redis cache."""
-        cache_key = CacheKeys.leetcode_profile(username)
+        cache_key = CacheKeys.leetcode_profile(username, session_id=self._session_id())
         if self._cache is not None:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:
@@ -448,7 +502,7 @@ class ProfileService:
 
     async def get_leetcode_statistics(self, username: str) -> LeetCodeStatisticsResponse | None:
         """Retrieve normalized LeetCode problem-solving statistics using Redis cache."""
-        cache_key = CacheKeys.leetcode_statistics(username)
+        cache_key = CacheKeys.leetcode_statistics(username, session_id=self._session_id())
         if self._cache is not None:
             cached = await self._cache.get_json(cache_key)
             if cached is not None:

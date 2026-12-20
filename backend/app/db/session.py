@@ -1,4 +1,5 @@
 import asyncio
+import logging
 from collections.abc import AsyncGenerator
 
 from sqlalchemy import text
@@ -10,6 +11,8 @@ from sqlalchemy.ext.asyncio import (
 )
 
 from app.core.config import get_settings
+
+logger = logging.getLogger(__name__)
 
 
 def build_async_engine() -> AsyncEngine:
@@ -55,7 +58,8 @@ async def check_database_health() -> tuple[bool, str | None]:
         await asyncio.wait_for(_probe(), timeout=3.0)
         return True, None
     except Exception as exc:
-        return False, str(exc)
+        logger.warning("Database health check failed: %s", type(exc).__name__)
+        return False, f"Database unavailable ({type(exc).__name__})"
 
 
 async def close_database() -> None:

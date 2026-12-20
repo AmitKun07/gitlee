@@ -1,12 +1,17 @@
 import asyncio
 import logging
 import random
+import time
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
 import httpx
 from pydantic import BaseModel
+
+from app.core.correlation import get_request_id
+from app.core.metrics import metrics_registry
+from app.core.url_safety import validate_safe_external_url
 
 logger = logging.getLogger(__name__)
 
@@ -84,8 +89,26 @@ class BaseHTTPClient:
         transport: httpx.AsyncBaseTransport | None = None,
         max_connections: int = 20,
         max_keepalive_connections: int = 10,
+        allow_private_hosts: bool = False,
+        provider_name: str = "external",
     ) -> None:
-        self._base_url = base_url.rstrip("/")
+        cleaned_base = base_url.rstrip("/")
+        if transport is None:
+            cleaned_base = validate_safe_external_url(
+                cleaned_base,
+                allow_private_hosts=allow_private_hosts,
+                allow_http=True,
+                resolve_dns=True,
+            ).rstrip("/")
+        else:
+            cleaned_base = validate_safe_external_url(
+                cleaned_base,
+                allow_private_hosts=True,
+                allow_http=True,
+                resolve_dns=False,
+            ).rstrip("/")
+
+        self._base_url = cleaned_base
         self._timeout = httpx.Timeout(timeout_seconds, connect=min(timeout_seconds, 5.0))
         self._limits = httpx.Limits(
             max_connections=max_connections,
@@ -94,6 +117,7 @@ class BaseHTTPClient:
         self._retry_policy = retry_policy or RetryPolicy()
         self._default_headers = default_headers or {}
         self._transport = transport
+        self._provider_name = provider_name
         self._client: httpx.AsyncClient | None = None
         self.last_rate_limit: RateLimitInfo | None = None
 
@@ -105,6 +129,7 @@ class BaseHTTPClient:
                 limits=self._limits,
                 headers=self._default_headers,
                 transport=self._transport,
+                follow_redirects=False,
             )
         return self._client
 
@@ -126,6 +151,12 @@ class BaseHTTPClient:
         """Execute an HTTP request with retry and rate-limit handling, returning decoded JSON."""
         client = self._get_client()
         attempts = self._retry_policy.max_retries + 1
+        started = time.perf_counter()
+
+        req_headers = dict(headers) if headers else {}
+        req_id = get_request_id()
+        if req_id and "X-Request-ID" not in req_headers:
+            req_headers["X-Request-ID"] = req_id
 
         for attempt in range(attempts):
             try:
@@ -134,23 +165,41 @@ class BaseHTTPClient:
                     url=path,
                     params=params,
                     json=json_body,
-                    headers=headers,
+                    headers=req_headers or None,
                 )
             except httpx.RequestError as exc:
                 if attempt < attempts - 1:
                     jitter = random.uniform(0.0, self._retry_policy.jitter_seconds)
                     await asyncio.sleep(self._retry_policy.backoff_seconds * (2**attempt) + jitter)
                     continue
-                raise ProviderConnectionError(f"Connection failure for {path}: {exc}") from exc
+                outcome = "timeout" if isinstance(exc, httpx.TimeoutException) else "error"
+                metrics_registry.record_provider_request(
+                    provider=self._provider_name,
+                    outcome=outcome,
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                )
+                raise ProviderConnectionError(
+                    f"Connection failure for {path}: {type(exc).__name__}"
+                ) from exc
 
             self.last_rate_limit = parse_rate_limit_headers(response.headers)
 
             if response.status_code == 401:
+                metrics_registry.record_provider_request(
+                    provider=self._provider_name,
+                    outcome="error",
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                )
                 raise ProviderAuthenticationError(
                     f"Authentication required or invalid credentials for {path}"
                 )
 
             if response.status_code == 404:
+                metrics_registry.record_provider_request(
+                    provider=self._provider_name,
+                    outcome="not_found",
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                )
                 raise ProviderNotFoundError(f"Resource not found at {path}")
 
             is_rate_limited = response.status_code == 429 or (
@@ -167,6 +216,11 @@ class BaseHTTPClient:
                     )
                     await asyncio.sleep(delay)
                     continue
+                metrics_registry.record_provider_request(
+                    provider=self._provider_name,
+                    outcome="rate_limited",
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                )
                 raise ProviderRateLimitError(
                     f"Rate limit exceeded for {path}",
                     reset_at=self.last_rate_limit.reset_at,
@@ -178,13 +232,29 @@ class BaseHTTPClient:
                 continue
 
             if response.is_error:
+                metrics_registry.record_provider_request(
+                    provider=self._provider_name,
+                    outcome="error",
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                )
                 raise ProviderResponseError(
                     f"Provider returned HTTP {response.status_code} for {path}"
                 )
 
             try:
-                return response.json()
+                decoded = response.json()
+                metrics_registry.record_provider_request(
+                    provider=self._provider_name,
+                    outcome="ok",
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                )
+                return decoded
             except ValueError as exc:
+                metrics_registry.record_provider_request(
+                    provider=self._provider_name,
+                    outcome="error",
+                    duration_ms=(time.perf_counter() - started) * 1000.0,
+                )
                 raise ProviderResponseError(f"Invalid JSON payload from {path}: {exc}") from exc
 
         raise ProviderResponseError(f"Exhausted retries for {path}")

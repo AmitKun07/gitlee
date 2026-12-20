@@ -19,13 +19,69 @@ from app.schemas.common import (
 
 
 class ProfileRepository:
-    """SQLAlchemy async repository for developer and platform profiles."""
+    """SQLAlchemy async repository for developer and platform profiles scoped by session."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, session_scope_id: UUID | None = None) -> None:
         self._session = session
+        self.session_scope_id = session_scope_id
+
+    def _apply_dev_scope(self, stmt: object) -> object:
+        if self.session_scope_id is not None:
+            return stmt.where(DeveloperProfile.anonymous_session_id == self.session_scope_id)  # type: ignore[attr-defined]
+        return stmt
+
+    def _apply_gh_scope(self, stmt: object) -> object:
+        if self.session_scope_id is not None:
+            return stmt.where(GitHubProfile.anonymous_session_id == self.session_scope_id)  # type: ignore[attr-defined]
+        return stmt
+
+    def _apply_lc_scope(self, stmt: object) -> object:
+        if self.session_scope_id is not None:
+            return stmt.where(LeetCodeProfile.anonymous_session_id == self.session_scope_id)  # type: ignore[attr-defined]
+        return stmt
+
+    async def list_for_session(self) -> list[DeveloperProfile]:
+        """List all DeveloperProfiles owned by the active session."""
+        if self.session_scope_id is None:
+            return []
+        stmt = (
+            select(DeveloperProfile)
+            .where(DeveloperProfile.anonymous_session_id == self.session_scope_id)
+            .options(
+                selectinload(DeveloperProfile.github_profile),
+                selectinload(DeveloperProfile.leetcode_profile),
+            )
+            .order_by(DeveloperProfile.created_at.desc())
+        )
+        return list((await self._session.execute(stmt)).scalars().all())
+
+    async def count_for_session(self) -> int:
+        """Count DeveloperProfiles belonging to the active session."""
+        if self.session_scope_id is None:
+            return 0
+        stmt = select(func.count(DeveloperProfile.id)).where(
+            DeveloperProfile.anonymous_session_id == self.session_scope_id
+        )
+        return int((await self._session.execute(stmt)).scalar_one() or 0)
+
+    async def count_provider_links_for_session(self) -> int:
+        """Count active linked GitHub + LeetCode profiles owned by the active session."""
+        if self.session_scope_id is None:
+            return 0
+        gh_stmt = select(func.count(GitHubProfile.id)).where(
+            GitHubProfile.anonymous_session_id == self.session_scope_id,
+            GitHubProfile.developer_profile_id.is_not(None),
+        )
+        lc_stmt = select(func.count(LeetCodeProfile.id)).where(
+            LeetCodeProfile.anonymous_session_id == self.session_scope_id,
+            LeetCodeProfile.developer_profile_id.is_not(None),
+        )
+        gh_count = int((await self._session.execute(gh_stmt)).scalar_one() or 0)
+        lc_count = int((await self._session.execute(lc_stmt)).scalar_one() or 0)
+        return gh_count + lc_count
 
     async def get_by_slug(self, slug: str) -> DeveloperProfile | None:
-        """Load a DeveloperProfile by slug (case-insensitive) with linked accounts."""
+        """Load a DeveloperProfile by slug (case-insensitive) within session scope."""
         stmt = (
             select(DeveloperProfile)
             .where(func.lower(DeveloperProfile.slug) == slug.lower())
@@ -35,10 +91,11 @@ class ProfileRepository:
             )
             .execution_options(populate_existing=True)
         )
+        stmt = self._apply_dev_scope(stmt)  # type: ignore[assignment]
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def get_by_id(self, profile_id: UUID) -> DeveloperProfile | None:
-        """Load a DeveloperProfile by UUID with linked accounts."""
+        """Load a DeveloperProfile by UUID within session scope."""
         stmt = (
             select(DeveloperProfile)
             .where(DeveloperProfile.id == profile_id)
@@ -48,6 +105,7 @@ class ProfileRepository:
             )
             .execution_options(populate_existing=True)
         )
+        stmt = self._apply_dev_scope(stmt)  # type: ignore[assignment]
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def create_profile(
@@ -59,8 +117,9 @@ class ProfileRepository:
         avatar_url: str | None = None,
         bio: str | None = None,
     ) -> DeveloperProfile:
-        """Create a DeveloperProfile enforcing database slug uniqueness."""
+        """Create a DeveloperProfile bound to session_scope_id when provided."""
         profile = DeveloperProfile(
+            anonymous_session_id=self.session_scope_id,
             slug=slug.lower(),
             display_name=display_name,
             timezone=timezone_name,
@@ -72,13 +131,12 @@ class ProfileRepository:
             await self._session.flush()
         except IntegrityError as exc:
             raise DuplicateProfileError(f"Developer profile slug '{slug}' already exists") from exc
-        # Ensure relationships are initialized without lazy-load I/O
         return await self.get_by_id(profile.id) or profile
 
     async def get_or_create(
         self, slug: str, display_name: str, timezone_name: str = "UTC"
     ) -> DeveloperProfile:
-        """Fetch an existing DeveloperProfile by slug or create a new one."""
+        """Fetch an existing DeveloperProfile by slug in session or create a new one."""
         existing = await self.get_by_slug(slug)
         if existing is not None:
             return existing
@@ -164,6 +222,14 @@ class ProfileRepository:
             target.total_submissions = stats.total_submissions
             target.acceptance_rate = stats.acceptance_rate
 
+    async def _resolve_profile_session_id(self, developer_profile_id: UUID) -> UUID | None:
+        if self.session_scope_id is not None:
+            return self.session_scope_id
+        stmt = select(DeveloperProfile.anonymous_session_id).where(
+            DeveloperProfile.id == developer_profile_id
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
+
     async def upsert_github_profile(
         self,
         developer_profile_id: UUID,
@@ -177,7 +243,7 @@ class ProfileRepository:
         developer_profile_id: UUID,
         profile: GitHubProfileData | NormalizedDeveloperProfile,
     ) -> GitHubProfile:
-        """Atomically link or refresh a GitHubProfile for a DeveloperProfile."""
+        """Atomically link or refresh a GitHubProfile scoped to the developer's session."""
         now = datetime.now(UTC)
         dev_owned = await self.get_github_profile_by_developer_id(developer_profile_id)
         if dev_owned is not None and dev_owned.username.lower() != profile.username.lower():
@@ -197,7 +263,9 @@ class ProfileRepository:
 
         target = dev_owned or by_username
         if target is None:
+            owner_sess_id = await self._resolve_profile_session_id(developer_profile_id)
             target = GitHubProfile(
+                anonymous_session_id=owner_sess_id,
                 developer_profile_id=developer_profile_id,
                 username=profile.username,
                 profile_url=profile.profile_url,
@@ -223,7 +291,7 @@ class ProfileRepository:
         stats: LeetCodeStatsRecord | None = None,
         username_hint: str | None = None,
     ) -> LeetCodeProfile:
-        """Insert or update a LeetCodeProfile linked to a DeveloperProfile."""
+        """Insert or update a LeetCodeProfile scoped to the developer's session."""
         now = datetime.now(UTC)
         resolved_username = (
             profile.username
@@ -251,7 +319,9 @@ class ProfileRepository:
 
         target = dev_owned or by_username
         if target is None:
+            owner_sess_id = await self._resolve_profile_session_id(developer_profile_id)
             target = LeetCodeProfile(
+                anonymous_session_id=owner_sess_id,
                 developer_profile_id=developer_profile_id,
                 username=resolved_username,
                 profile_url=(
@@ -306,17 +376,19 @@ class ProfileRepository:
         return True
 
     async def get_github_profile_by_username(self, username: str) -> GitHubProfile | None:
-        """Return a persisted GitHubProfile by username (case-insensitive)."""
+        """Return a persisted GitHubProfile by username within session scope."""
         stmt = select(GitHubProfile).where(
             func.lower(GitHubProfile.username) == username.lower()
         )
+        stmt = self._apply_gh_scope(stmt)  # type: ignore[assignment]
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def get_leetcode_profile_by_username(self, username: str) -> LeetCodeProfile | None:
-        """Return a persisted LeetCodeProfile by username (case-insensitive)."""
+        """Return a persisted LeetCodeProfile by username within session scope."""
         stmt = select(LeetCodeProfile).where(
             func.lower(LeetCodeProfile.username) == username.lower()
         )
+        stmt = self._apply_lc_scope(stmt)  # type: ignore[assignment]
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def get_github_profile_by_developer_id(
@@ -326,6 +398,7 @@ class ProfileRepository:
         stmt = select(GitHubProfile).where(
             GitHubProfile.developer_profile_id == developer_profile_id
         )
+        stmt = self._apply_gh_scope(stmt)  # type: ignore[assignment]
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def get_leetcode_profile_by_developer_id(
@@ -335,10 +408,11 @@ class ProfileRepository:
         stmt = select(LeetCodeProfile).where(
             LeetCodeProfile.developer_profile_id == developer_profile_id
         )
+        stmt = self._apply_lc_scope(stmt)  # type: ignore[assignment]
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def get_developer_by_github_username(self, username: str) -> DeveloperProfile | None:
-        """Resolve a GitHub username to its linked DeveloperProfile."""
+        """Resolve a GitHub username to its linked DeveloperProfile within session scope."""
         stmt = (
             select(DeveloperProfile)
             .join(GitHubProfile, GitHubProfile.developer_profile_id == DeveloperProfile.id)
@@ -349,10 +423,11 @@ class ProfileRepository:
             )
             .execution_options(populate_existing=True)
         )
+        stmt = self._apply_dev_scope(stmt)  # type: ignore[assignment]
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def get_developer_by_leetcode_username(self, username: str) -> DeveloperProfile | None:
-        """Resolve a LeetCode username to its linked DeveloperProfile."""
+        """Resolve a LeetCode username to its linked DeveloperProfile within session scope."""
         stmt = (
             select(DeveloperProfile)
             .join(LeetCodeProfile, LeetCodeProfile.developer_profile_id == DeveloperProfile.id)
@@ -363,4 +438,5 @@ class ProfileRepository:
             )
             .execution_options(populate_existing=True)
         )
+        stmt = self._apply_dev_scope(stmt)  # type: ignore[assignment]
         return (await self._session.execute(stmt)).scalar_one_or_none()

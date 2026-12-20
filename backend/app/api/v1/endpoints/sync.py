@@ -5,7 +5,11 @@ from uuid import UUID, uuid4
 from fastapi import APIRouter, Body, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import get_current_session
+from app.core.config import get_settings
+from app.core.rate_limit import check_rate_limit, raise_rate_limit_exceeded
 from app.db.session import get_db_session
+from app.models.session import AnonymousSession
 from app.models.sync_job import SyncJob
 from app.repositories.profile import ProfileRepository
 from app.repositories.sync_job import SyncJobRepository
@@ -69,9 +73,10 @@ async def trigger_github_sync(
     username: str,
     payload: SyncGitHubRequest | None = Body(default=None),
     session: AsyncSession = Depends(get_db_session),
+    current_session: AnonymousSession = Depends(get_current_session),
     dispatcher: Callable[..., str | None] = Depends(get_github_sync_dispatcher),
 ) -> SyncJobResponse:
-    """Create an idempotent SyncJob and enqueue background GitHub synchronization."""
+    """Create an idempotent SyncJob scoped to active session and enqueue background sync."""
     cleaned_username = username.strip()
     if not cleaned_username:
         raise HTTPException(
@@ -90,12 +95,39 @@ async def trigger_github_sync(
             detail="start_date must be on or before end_date",
         )
 
-    profile_repo = ProfileRepository(session)
-    sync_repo = SyncJobRepository(session)
+    settings = get_settings()
+    sync_rate = await check_rate_limit(
+        scope="sync",
+        identifier=str(current_session.id),
+        limit=settings.gitlee_sync_rate_limit_per_minute,
+        enabled=settings.gitlee_api_rate_limit_enabled,
+    )
+    if not sync_rate.allowed:
+        raise_rate_limit_exceeded(
+            sync_rate,
+            "Provider sync rate limit exceeded for current session. Please retry shortly.",
+        )
+
+    profile_repo = ProfileRepository(session, session_scope_id=current_session.id)
+    sync_repo = SyncJobRepository(session, session_scope_id=current_session.id)
 
     if opts.developer_slug:
         developer_slug = opts.developer_slug.lower()
-        profile = await profile_repo.get_or_create(slug=developer_slug, display_name=developer_slug)
+        existing = await profile_repo.get_by_slug(developer_slug)
+        if existing is None:
+            if await profile_repo.count_for_session() >= settings.gitlee_session_max_profiles:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=(
+                        "Session profile quota reached "
+                        f"(max {settings.gitlee_session_max_profiles})."
+                    ),
+                )
+            profile = await profile_repo.create_profile(
+                slug=developer_slug, display_name=developer_slug
+            )
+        else:
+            profile = existing
     else:
         linked_dev = await profile_repo.get_developer_by_github_username(cleaned_username)
         if linked_dev is not None and hasattr(linked_dev, "slug"):
@@ -103,9 +135,21 @@ async def trigger_github_sync(
             developer_slug = linked_dev.slug
         else:
             developer_slug = cleaned_username.lower()
-            profile = await profile_repo.get_or_create(
-                slug=developer_slug, display_name=developer_slug
-            )
+            existing = await profile_repo.get_by_slug(developer_slug)
+            if existing is None:
+                if await profile_repo.count_for_session() >= settings.gitlee_session_max_profiles:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail=(
+                            "Session profile quota reached "
+                            f"(max {settings.gitlee_session_max_profiles})."
+                        ),
+                    )
+                profile = await profile_repo.create_profile(
+                    slug=developer_slug, display_name=developer_slug
+                )
+            else:
+                profile = existing
 
     if opts.force:
         idempotency_key = build_sync_idempotency_key("github", cleaned_username, uuid4().hex[:12])
@@ -114,7 +158,7 @@ async def trigger_github_sync(
         start_tag = opts.start_date.isoformat() if opts.start_date else "default"
         end_tag = opts.end_date.isoformat() if opts.end_date else "default"
         scope = (
-            f"{bucket}:{start_tag}:{end_tag}"
+            f"{current_session.id}:{bucket}:{start_tag}:{end_tag}"
             f":c{int(opts.include_contributions)}:a{int(opts.include_activity)}"
         )
         idempotency_key = build_sync_idempotency_key("github", cleaned_username, scope)
@@ -145,6 +189,7 @@ async def trigger_github_sync(
             end_date_iso=opts.end_date.isoformat() if opts.end_date else None,
             include_contributions=opts.include_contributions,
             include_activity=opts.include_activity,
+            session_scope_id=str(current_session.id),
         )
         job.celery_task_id = task_id
         await session.commit()
@@ -163,9 +208,10 @@ async def trigger_leetcode_sync(
     username: str,
     payload: SyncLeetCodeRequest | None = Body(default=None),
     session: AsyncSession = Depends(get_db_session),
+    current_session: AnonymousSession = Depends(get_current_session),
     dispatcher: Callable[..., str | None] = Depends(get_leetcode_sync_dispatcher),
 ) -> SyncJobResponse:
-    """Create an idempotent SyncJob and enqueue background LeetCode synchronization."""
+    """Create an idempotent SyncJob scoped to active session and enqueue background sync."""
     cleaned_username = username.strip()
     if not cleaned_username:
         raise HTTPException(
@@ -183,12 +229,39 @@ async def trigger_leetcode_sync(
             ),
         )
 
-    profile_repo = ProfileRepository(session)
-    sync_repo = SyncJobRepository(session)
+    settings = get_settings()
+    sync_rate = await check_rate_limit(
+        scope="sync",
+        identifier=str(current_session.id),
+        limit=settings.gitlee_sync_rate_limit_per_minute,
+        enabled=settings.gitlee_api_rate_limit_enabled,
+    )
+    if not sync_rate.allowed:
+        raise_rate_limit_exceeded(
+            sync_rate,
+            "Provider sync rate limit exceeded for current session. Please retry shortly.",
+        )
+
+    profile_repo = ProfileRepository(session, session_scope_id=current_session.id)
+    sync_repo = SyncJobRepository(session, session_scope_id=current_session.id)
 
     if opts.developer_slug:
         developer_slug = opts.developer_slug.lower()
-        profile = await profile_repo.get_or_create(slug=developer_slug, display_name=developer_slug)
+        existing = await profile_repo.get_by_slug(developer_slug)
+        if existing is None:
+            if await profile_repo.count_for_session() >= settings.gitlee_session_max_profiles:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail=(
+                        "Session profile quota reached "
+                        f"(max {settings.gitlee_session_max_profiles})."
+                    ),
+                )
+            profile = await profile_repo.create_profile(
+                slug=developer_slug, display_name=developer_slug
+            )
+        else:
+            profile = existing
     else:
         linked_dev = await profile_repo.get_developer_by_leetcode_username(cleaned_username)
         if linked_dev is not None and hasattr(linked_dev, "slug"):
@@ -196,9 +269,21 @@ async def trigger_leetcode_sync(
             developer_slug = linked_dev.slug
         else:
             developer_slug = cleaned_username.lower()
-            profile = await profile_repo.get_or_create(
-                slug=developer_slug, display_name=developer_slug
-            )
+            existing = await profile_repo.get_by_slug(developer_slug)
+            if existing is None:
+                if await profile_repo.count_for_session() >= settings.gitlee_session_max_profiles:
+                    raise HTTPException(
+                        status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                        detail=(
+                            "Session profile quota reached "
+                            f"(max {settings.gitlee_session_max_profiles})."
+                        ),
+                    )
+                profile = await profile_repo.create_profile(
+                    slug=developer_slug, display_name=developer_slug
+                )
+            else:
+                profile = existing
 
     if opts.force:
         idempotency_key = build_sync_idempotency_key(
@@ -207,7 +292,7 @@ async def trigger_leetcode_sync(
     else:
         bucket = datetime.now(UTC).strftime("%Y%m%d%H")
         scope = (
-            f"{bucket}:l{opts.limit}"
+            f"{current_session.id}:{bucket}:l{opts.limit}"
             f":p{int(opts.include_profile)}:s{int(opts.include_submissions)}"
             f":t{int(opts.include_statistics)}"
         )
@@ -230,6 +315,7 @@ async def trigger_leetcode_sync(
             include_profile=opts.include_profile,
             include_submissions=opts.include_submissions,
             include_statistics=opts.include_statistics,
+            session_scope_id=str(current_session.id),
         )
         job.celery_task_id = task_id
         await session.commit()
@@ -246,9 +332,10 @@ async def trigger_leetcode_sync(
 async def get_sync_job_status(
     job_id: UUID,
     session: AsyncSession = Depends(get_db_session),
+    current_session: AnonymousSession = Depends(get_current_session),
 ) -> SyncJobResponse:
-    """Return status and metrics for a background synchronization job."""
-    job = await SyncJobRepository(session).get_by_id(job_id)
+    """Return status and metrics for a background synchronization job in active session."""
+    job = await SyncJobRepository(session, session_scope_id=current_session.id).get_by_id(job_id)
     if job is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,

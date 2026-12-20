@@ -36,6 +36,8 @@ class GitHubClient(BaseHTTPClient):
             retry_policy=RetryPolicy(max_retries=resolved.integration_max_retries),
             default_headers=headers,
             transport=transport,
+            allow_private_hosts=resolved.gitlee_allow_private_provider_hosts,
+            provider_name="github",
         )
 
     @property

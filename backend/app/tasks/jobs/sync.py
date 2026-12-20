@@ -68,6 +68,7 @@ async def _execute_github_sync_async(
     end_date_iso: str | None = None,
     include_contributions: bool = True,
     include_activity: bool = True,
+    session_scope_id: str | None = None,
     celery_task_id: str | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
@@ -77,17 +78,18 @@ async def _execute_github_sync_async(
     client = GitHubClient(settings=settings)
 
     parsed_job_id = UUID(job_id)
+    parsed_session_id = UUID(session_scope_id) if session_scope_id else None
     parsed_start = date.fromisoformat(start_date_iso) if start_date_iso else None
     parsed_end = date.fromisoformat(end_date_iso) if end_date_iso else None
 
     try:
         async with session_factory() as session:
-            profile_repo = ProfileRepository(session)
+            profile_repo = ProfileRepository(session, session_scope_id=parsed_session_id)
             gh_activity_repo = GitHubActivityRepository(session)
             gh_event_repo = GitHubEventRepository(session)
             lc_sub_repo = LeetCodeSubmissionRepository(session)
             daily_repo = DailyActivityRepository(session)
-            sync_repo = SyncJobRepository(session)
+            sync_repo = SyncJobRepository(session, session_scope_id=parsed_session_id)
 
             activity_service = ActivityService(
                 profile_repo=profile_repo,
@@ -148,6 +150,7 @@ async def _execute_leetcode_sync_async(
     include_profile: bool = True,
     include_submissions: bool = True,
     include_statistics: bool = True,
+    session_scope_id: str | None = None,
     celery_task_id: str | None = None,
 ) -> dict[str, Any]:
     settings = get_settings()
@@ -156,15 +159,16 @@ async def _execute_leetcode_sync_async(
     cache_store = CacheStore(manager=task_redis)
     client = LeetCodeClient(settings=settings)
     parsed_job_id = UUID(job_id)
+    parsed_session_id = UUID(session_scope_id) if session_scope_id else None
 
     try:
         async with session_factory() as session:
-            profile_repo = ProfileRepository(session)
+            profile_repo = ProfileRepository(session, session_scope_id=parsed_session_id)
             gh_activity_repo = GitHubActivityRepository(session)
             gh_event_repo = GitHubEventRepository(session)
             lc_sub_repo = LeetCodeSubmissionRepository(session)
             daily_repo = DailyActivityRepository(session)
-            sync_repo = SyncJobRepository(session)
+            sync_repo = SyncJobRepository(session, session_scope_id=parsed_session_id)
 
             activity_service = ActivityService(
                 profile_repo=profile_repo,
@@ -235,6 +239,7 @@ def sync_github_user_task(
     end_date_iso: str | None = None,
     include_contributions: bool = True,
     include_activity: bool = True,
+    session_scope_id: str | None = None,
 ) -> dict[str, Any]:
     """Celery task executing asynchronous GitHub synchronization with retry & tracking."""
     return asyncio.run(
@@ -246,6 +251,7 @@ def sync_github_user_task(
             end_date_iso=end_date_iso,
             include_contributions=include_contributions,
             include_activity=include_activity,
+            session_scope_id=session_scope_id,
             celery_task_id=getattr(self.request, "id", None),
         )
     )
@@ -270,6 +276,7 @@ def sync_leetcode_user_task(
     include_profile: bool = True,
     include_submissions: bool = True,
     include_statistics: bool = True,
+    session_scope_id: str | None = None,
 ) -> dict[str, Any]:
     """Celery task executing asynchronous LeetCode synchronization with retry & tracking."""
     return asyncio.run(
@@ -281,6 +288,7 @@ def sync_leetcode_user_task(
             include_profile=include_profile,
             include_submissions=include_submissions,
             include_statistics=include_statistics,
+            session_scope_id=session_scope_id,
             celery_task_id=getattr(self.request, "id", None),
         )
     )
@@ -291,17 +299,19 @@ async def _execute_activity_rebuild_async(
     developer_slug: str,
     start_date_iso: str | None = None,
     end_date_iso: str | None = None,
+    session_scope_id: str | None = None,
     celery_task_id: str | None = None,
 ) -> dict[str, Any]:
     engine, session_factory = _build_task_session_factory()
     task_redis = RedisManager()
     cache_store = CacheStore(manager=task_redis)
+    parsed_session_id = UUID(session_scope_id) if session_scope_id else None
     parsed_start = date.fromisoformat(start_date_iso) if start_date_iso else None
     parsed_end = date.fromisoformat(end_date_iso) if end_date_iso else None
 
     try:
         async with session_factory() as session:
-            profile_repo = ProfileRepository(session)
+            profile_repo = ProfileRepository(session, session_scope_id=parsed_session_id)
             gh_activity_repo = GitHubActivityRepository(session)
             gh_event_repo = GitHubEventRepository(session)
             lc_sub_repo = LeetCodeSubmissionRepository(session)
@@ -355,6 +365,7 @@ def rebuild_developer_activity_task(
     developer_slug: str,
     start_date_iso: str | None = None,
     end_date_iso: str | None = None,
+    session_scope_id: str | None = None,
 ) -> dict[str, Any]:
     """Celery task executing bounded unified daily activity calendar rebuilds."""
     return asyncio.run(
@@ -362,6 +373,7 @@ def rebuild_developer_activity_task(
             developer_slug=developer_slug,
             start_date_iso=start_date_iso,
             end_date_iso=end_date_iso,
+            session_scope_id=session_scope_id,
             celery_task_id=getattr(self.request, "id", None),
         )
     )

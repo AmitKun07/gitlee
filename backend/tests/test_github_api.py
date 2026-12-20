@@ -1,9 +1,11 @@
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 from uuid import uuid4
 
 from httpx import ASGITransport, AsyncClient
 
+from app.api.dependencies import get_current_session
 from app.api.v1.endpoints.github import get_activity_service, get_profile_service
 from app.api.v1.endpoints.sync import get_github_sync_dispatcher
 from app.db.session import get_db_session
@@ -120,6 +122,9 @@ async def test_sync_endpoints_trigger_and_status(monkeypatch) -> None:
         yield session
 
     fake_profile_repo = AsyncMock()
+    fake_profile_repo.get_by_slug.return_value = None
+    fake_profile_repo.count_for_session.return_value = 0
+    fake_profile_repo.create_profile.return_value = dev_profile
     fake_profile_repo.get_or_create.return_value = dev_profile
     fake_profile_repo.get_developer_by_github_username.return_value = None
 
@@ -127,8 +132,12 @@ async def test_sync_endpoints_trigger_and_status(monkeypatch) -> None:
     fake_sync_repo.create_job.return_value = job
     fake_sync_repo.get_by_id.return_value = job
 
-    monkeypatch.setattr("app.api.v1.endpoints.sync.ProfileRepository", lambda _: fake_profile_repo)
-    monkeypatch.setattr("app.api.v1.endpoints.sync.SyncJobRepository", lambda _: fake_sync_repo)
+    monkeypatch.setattr(
+        "app.api.v1.endpoints.sync.ProfileRepository", lambda *a, **kw: fake_profile_repo
+    )
+    monkeypatch.setattr(
+        "app.api.v1.endpoints.sync.SyncJobRepository", lambda *a, **kw: fake_sync_repo
+    )
 
     dispatched: list[dict[str, object]] = []
 
@@ -137,6 +146,7 @@ async def test_sync_endpoints_trigger_and_status(monkeypatch) -> None:
         return "celery-task-001"
 
     app.dependency_overrides[get_db_session] = fake_session_dep
+    app.dependency_overrides[get_current_session] = lambda: SimpleNamespace(id=uuid4())
     app.dependency_overrides[get_github_sync_dispatcher] = lambda: fake_dispatcher
     try:
         async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as client:

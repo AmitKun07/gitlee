@@ -3,8 +3,10 @@ from datetime import date
 from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import get_current_session
 from app.cache.store import CacheStore
 from app.db.session import get_db_session
+from app.models.session import AnonymousSession
 from app.repositories.activity import (
     DailyActivityRepository,
     GitHubActivityRepository,
@@ -27,10 +29,13 @@ from app.tasks.jobs.sync import rebuild_developer_activity_task
 router = APIRouter(prefix="/activity", tags=["activity"])
 
 
-def get_activity_service(session: AsyncSession = Depends(get_db_session)) -> ActivityService:
-    """Provide ActivityService wired with repositories and Redis cache."""
+def get_activity_service(
+    session: AsyncSession = Depends(get_db_session),
+    current_session: AnonymousSession = Depends(get_current_session),
+) -> ActivityService:
+    """Provide session-scoped ActivityService wired with repositories and Redis cache."""
     return ActivityService(
-        profile_repo=ProfileRepository(session),
+        profile_repo=ProfileRepository(session, session_scope_id=current_session.id),
         github_activity_repo=GitHubActivityRepository(session),
         leetcode_submission_repo=LeetCodeSubmissionRepository(session),
         daily_activity_repo=DailyActivityRepository(session),
@@ -137,6 +142,7 @@ async def rebuild_activity(
     response: Response,
     payload: ActivityRebuildRequest = Body(default_factory=ActivityRebuildRequest),
     session: AsyncSession = Depends(get_db_session),
+    current_session: AnonymousSession = Depends(get_current_session),
     service: ActivityService = Depends(get_activity_service),
 ) -> ActivityRebuildResponse:
     """Rebuild persisted DailyActivity rows synchronously or enqueue an async Celery task."""
@@ -152,6 +158,7 @@ async def rebuild_activity(
             developer_slug=identity.slug,
             start_date_iso=payload.start_date.isoformat() if payload.start_date else None,
             end_date_iso=payload.end_date.isoformat() if payload.end_date else None,
+            session_scope_id=str(current_session.id),
         )
         response.status_code = status.HTTP_202_ACCEPTED
         return ActivityRebuildResponse(

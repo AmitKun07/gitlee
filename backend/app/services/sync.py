@@ -55,6 +55,10 @@ class SyncOrchestrationService:
         self._cache = cache
         self._ttl = ttl or CacheTTL()
 
+    def _session_id(self) -> UUID | None:
+        val = getattr(self._profile_repo, "session_scope_id", None)
+        return val if isinstance(val, UUID) else None
+
     async def _invalidate_github_cache(
         self, developer_slug: str, github_username: str, profile_id: UUID | None = None
     ) -> None:
@@ -62,14 +66,21 @@ class SyncOrchestrationService:
             return
         uname = github_username.lower()
         slug = developer_slug.lower()
-        await self._cache.delete(CacheKeys.github_profile(uname))
-        await self._cache.delete(CacheKeys.developer_profile(slug))
+        sid = self._session_id()
+        scope = CacheKeys._scope(sid)
+        await self._cache.delete(CacheKeys.github_profile(uname, session_id=sid))
+        await self._cache.delete(CacheKeys.developer_profile(slug, session_id=sid))
         if profile_id is not None:
-            await self._cache.delete(CacheKeys.developer_profile_by_id(profile_id))
-        await self._cache.delete(CacheKeys.profile_lookup("github", uname))
-        await self._cache.delete_pattern(f"{CacheKeys.PREFIX}:github:contributions:{uname}:*")
-        await self._cache.delete_pattern(f"{CacheKeys.PREFIX}:github:activity:{uname}:*")
-        await self._cache.delete_pattern(CacheKeys.activity_pattern(slug))
+            await self._cache.delete(CacheKeys.developer_profile_by_id(profile_id, session_id=sid))
+        await self._cache.delete(CacheKeys.profile_lookup("github", uname, session_id=sid))
+        await self._cache.delete_pattern(f"{scope}:github:contributions:{uname}:*")
+        await self._cache.delete_pattern(f"{scope}:github:activity:{uname}:*")
+        await self._cache.delete_pattern(CacheKeys.activity_pattern(slug, session_id=sid))
+        await self._cache.delete_pattern(CacheKeys.analytics_pattern(slug, session_id=sid))
+        await self._cache.delete_pattern(CacheKeys.intelligence_pattern(slug, session_id=sid))
+        await self._cache.delete_pattern(CacheKeys.ai_pattern(slug, session_id=sid))
+        for pattern in CacheKeys.comparison_patterns(slug, session_id=sid):
+            await self._cache.delete_pattern(pattern)
 
     async def _invalidate_leetcode_cache(
         self, developer_slug: str, leetcode_username: str, profile_id: UUID | None = None
@@ -78,15 +89,22 @@ class SyncOrchestrationService:
             return
         uname = leetcode_username.lower()
         slug = developer_slug.lower()
-        await self._cache.delete(CacheKeys.leetcode_profile(uname))
-        await self._cache.delete(CacheKeys.leetcode_statistics(uname))
-        await self._cache.delete(CacheKeys.leetcode_activity(uname))
-        await self._cache.delete(CacheKeys.developer_profile(slug))
+        sid = self._session_id()
+        scope = CacheKeys._scope(sid)
+        await self._cache.delete(CacheKeys.leetcode_profile(uname, session_id=sid))
+        await self._cache.delete(CacheKeys.leetcode_statistics(uname, session_id=sid))
+        await self._cache.delete(CacheKeys.leetcode_activity(uname, session_id=sid))
+        await self._cache.delete(CacheKeys.developer_profile(slug, session_id=sid))
         if profile_id is not None:
-            await self._cache.delete(CacheKeys.developer_profile_by_id(profile_id))
-        await self._cache.delete(CacheKeys.profile_lookup("leetcode", uname))
-        await self._cache.delete_pattern(f"{CacheKeys.PREFIX}:leetcode:submissions:{uname}:*")
-        await self._cache.delete_pattern(CacheKeys.activity_pattern(slug))
+            await self._cache.delete(CacheKeys.developer_profile_by_id(profile_id, session_id=sid))
+        await self._cache.delete(CacheKeys.profile_lookup("leetcode", uname, session_id=sid))
+        await self._cache.delete_pattern(f"{scope}:leetcode:submissions:{uname}:*")
+        await self._cache.delete_pattern(CacheKeys.activity_pattern(slug, session_id=sid))
+        await self._cache.delete_pattern(CacheKeys.analytics_pattern(slug, session_id=sid))
+        await self._cache.delete_pattern(CacheKeys.intelligence_pattern(slug, session_id=sid))
+        await self._cache.delete_pattern(CacheKeys.ai_pattern(slug, session_id=sid))
+        for pattern in CacheKeys.comparison_patterns(slug, session_id=sid):
+            await self._cache.delete_pattern(pattern)
 
     async def _safe_rebuild_calendar(self, developer_slug: str) -> None:
         """Rebuild unified activity without failing a succeeded provider sync."""

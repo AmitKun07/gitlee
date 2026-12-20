@@ -22,6 +22,14 @@ from app.schemas.common import (
 class ProfileRepositoryProtocol(Protocol):
     """Contract for developer and platform profile persistence."""
 
+    session_scope_id: UUID | None
+
+    async def list_for_session(self) -> list[DeveloperProfile]: ...
+
+    async def count_for_session(self) -> int: ...
+
+    async def count_provider_links_for_session(self) -> int: ...
+
     async def get_by_slug(self, slug: str) -> DeveloperProfile | None: ...
 
     async def get_by_id(self, profile_id: UUID) -> DeveloperProfile | None: ...
@@ -215,3 +223,84 @@ class SyncJobRepositoryProtocol(Protocol):
     async def mark_succeeded(self, job_id: UUID, records_processed: int) -> SyncJob: ...
 
     async def mark_failed(self, job_id: UUID, error_message: str) -> SyncJob: ...
+
+
+class ComparisonRepositoryProtocol(Protocol):
+    """Contract for efficient comparison queries across two developer profiles."""
+
+    async def get_profiles_pair(
+        self, slug_a: str, slug_b: str
+    ) -> tuple[DeveloperProfile | None, DeveloperProfile | None]: ...
+
+    async def get_github_daily_totals(
+        self, github_profile_id: UUID, from_date: date, to_date: date
+    ) -> dict[date, int]: ...
+
+    async def get_github_coverage_bounds(
+        self, github_profile_id: UUID
+    ) -> tuple[date | None, date | None]: ...
+
+    async def get_leetcode_daily_submission_counts(
+        self,
+        leetcode_profile_id: UUID,
+        timezone_name: str,
+        from_date: date,
+        to_date: date,
+    ) -> dict[date, int]: ...
+
+    async def get_leetcode_coverage_bounds(
+        self, leetcode_profile_id: UUID
+    ) -> tuple[datetime | None, datetime | None]: ...
+
+    async def list_daily_activities(
+        self,
+        developer_profile_id: UUID,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> list[DailyActivity]: ...
+
+
+class AnalyticsRepositoryProtocol(Protocol):
+    """Contract for aggregated developer analytics queries across Gitlee tables."""
+
+    async def get_developer_by_slug(self, slug: str) -> DeveloperProfile | None: ...
+
+    async def list_daily_activities(
+        self,
+        developer_profile_id: UUID,
+        start_date: date | None = None,
+        end_date: date | None = None,
+    ) -> list[DailyActivity]: ...
+
+    async def get_github_coverage_bounds(
+        self, github_profile_id: UUID
+    ) -> tuple[date | None, date | None]: ...
+
+    async def get_github_daily_totals(
+        self, github_profile_id: UUID, from_date: date, to_date: date
+    ) -> dict[date, int]: ...
+
+    async def get_github_event_breakdown(
+        self, github_profile_id: UUID, start_utc: datetime, end_utc: datetime
+    ) -> tuple[int, dict[str, int], dict[str, int]]: ...
+
+    async def get_leetcode_coverage_bounds(
+        self, leetcode_profile_id: UUID
+    ) -> tuple[datetime | None, datetime | None]: ...
+
+    async def get_leetcode_daily_counts(
+        self,
+        leetcode_profile_id: UUID,
+        timezone_name: str,
+        from_date: date,
+        to_date: date,
+    ) -> dict[date, int]: ...
+
+    async def get_leetcode_submission_breakdown(
+        self,
+        leetcode_profile_id: UUID,
+        timezone_name: str,
+        from_date: date,
+        to_date: date,
+    ) -> tuple[int, int, dict[str, int], dict[str, int]]: ...
+

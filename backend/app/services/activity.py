@@ -20,7 +20,6 @@ from app.schemas.activity import (
     ActivityStreaksResponse,
     ActivitySummaryResponse,
     DeveloperIdentitySummary,
-    ProviderCoverageItem,
     UnifiedCalendarResponse,
 )
 from app.schemas.common import (
@@ -29,7 +28,6 @@ from app.schemas.common import (
     GitHubEventRecord,
     LeetCodeSubmissionRecord,
     ensure_utc_datetime,
-    to_developer_local_date,
 )
 from app.schemas.profile import (
     GitHubContributionsResponse,
@@ -38,6 +36,7 @@ from app.schemas.profile import (
 )
 from app.services.normalization import (
     aggregate_daily_activities,
+    build_activity_coverage,
     calculate_activity_intensity,
     classify_activity_type,
     compute_activity_streaks,
@@ -77,11 +76,21 @@ class ActivityService:
             timezone=profile.timezone,
         )
 
+    def _session_id(self) -> UUID | None:
+        val = getattr(self._profile_repo, "session_scope_id", None)
+        return val if isinstance(val, UUID) else None
+
     async def invalidate_activity_cache(self, slug: str) -> None:
-        """Invalidate all cached unified activity responses for a developer slug."""
+        """Invalidate unified activity, analytics, intelligence, AI, and comparison caches."""
         if self._cache is None:
             return
-        await self._cache.delete_pattern(CacheKeys.activity_pattern(slug))
+        sid = self._session_id()
+        for pattern in CacheKeys.comparison_patterns(slug, session_id=sid):
+            await self._cache.delete_pattern(pattern)
+        await self._cache.delete_pattern(CacheKeys.analytics_pattern(slug, session_id=sid))
+        await self._cache.delete_pattern(CacheKeys.intelligence_pattern(slug, session_id=sid))
+        await self._cache.delete_pattern(CacheKeys.ai_pattern(slug, session_id=sid))
+        await self._cache.delete_pattern(CacheKeys.activity_pattern(slug, session_id=sid))
 
     async def get_github_contributions(
         self,
@@ -94,6 +103,7 @@ class ActivityService:
             username,
             start_date.isoformat() if start_date else "all",
             end_date.isoformat() if end_date else "all",
+            session_id=self._session_id(),
         )
         if self._cache:
             cached = await self._cache.get_json(cache_key)
@@ -134,7 +144,9 @@ class ActivityService:
         limit: int = 30,
     ) -> GitHubRecentActivityResponse | None:
         """Fetch persisted recent GitHub public events with Redis cache-aside."""
-        cache_key = CacheKeys.github_activity(username, limit=limit)
+        cache_key = CacheKeys.github_activity(
+            username, limit=limit, session_id=self._session_id()
+        )
         if self._cache:
             cached = await self._cache.get_json(cache_key)
             if isinstance(cached, dict):
@@ -191,6 +203,7 @@ class ActivityService:
             status=status,
             start_date=start_date.isoformat() if start_date else "all",
             end_date=end_date.isoformat() if end_date else "all",
+            session_id=self._session_id(),
         )
         if self._cache:
             cached = await self._cache.get_json(cache_key)
@@ -286,87 +299,28 @@ class ActivityService:
     ) -> ActivityCoverageSchema:
         """Build truthful provider coverage metadata from persisted records and sync timestamps."""
         gh_profile = developer.github_profile
-        if gh_profile is None:
-            gh_coverage = ProviderCoverageItem(
-                connected=False,
-                synced=False,
-                history_complete=False,
-                limitation="GitHub account is not connected.",
-            )
-        else:
-            gh_start, gh_end = await self._github_repo.get_coverage_bounds(gh_profile.id)
-            gh_synced = gh_profile.last_synced_at is not None
-            has_contrib_rows = gh_start is not None and gh_end is not None
-            if not gh_synced:
-                gh_complete: bool | None = False
-                gh_note: str | None = "GitHub account connected but not yet synchronized."
-            elif not has_contrib_rows:
-                gh_complete = False
-                gh_note = (
-                    "No GitHub contribution calendar records persisted "
-                    "(contributions sync or GITHUB_TOKEN may be required)."
-                )
-            elif start_date is not None and end_date is not None:
-                gh_complete = gh_start <= start_date and gh_end >= end_date
-                gh_note = (
-                    None
-                    if gh_complete
-                    else (
-                        "Persisted GitHub contribution history covers only part of requested range."
-                    )
-                )
-            else:
-                gh_complete = True
-                gh_note = None
-
-            gh_coverage = ProviderCoverageItem(
-                connected=True,
-                synced=gh_synced,
-                last_synced_at=gh_profile.last_synced_at,
-                coverage_start=gh_start,
-                coverage_end=gh_end,
-                history_complete=gh_complete,
-                limitation=gh_note,
-            )
-
+        gh_bounds = (
+            await self._github_repo.get_coverage_bounds(gh_profile.id)
+            if gh_profile is not None
+            else (None, None)
+        )
         lc_profile = developer.leetcode_profile
-        if lc_profile is None:
-            lc_coverage = ProviderCoverageItem(
-                connected=False,
-                synced=False,
-                history_complete=False,
-                limitation="LeetCode account is not connected.",
-            )
-        else:
-            lc_min_dt, lc_max_dt = await self._leetcode_repo.get_coverage_bounds(lc_profile.id)
-            lc_synced = lc_profile.last_synced_at is not None
-            lc_start = (
-                to_developer_local_date(lc_min_dt, developer.timezone)
-                if lc_min_dt is not None
-                else None
-            )
-            lc_end = (
-                to_developer_local_date(lc_max_dt, developer.timezone)
-                if lc_max_dt is not None
-                else None
-            )
-            lc_note = (
-                "LeetCode recentSubmissionList exposes a bounded recent submission window "
-                "(~20 records); historical submission coverage is incomplete."
-                if lc_synced
-                else "LeetCode account connected but not yet synchronized."
-            )
-            lc_coverage = ProviderCoverageItem(
-                connected=True,
-                synced=lc_synced,
-                last_synced_at=lc_profile.last_synced_at,
-                coverage_start=lc_start,
-                coverage_end=lc_end,
-                history_complete=False,
-                limitation=lc_note,
-            )
-
-        return ActivityCoverageSchema(github=gh_coverage, leetcode=lc_coverage)
+        lc_bounds = (
+            await self._leetcode_repo.get_coverage_bounds(lc_profile.id)
+            if lc_profile is not None
+            else (None, None)
+        )
+        return build_activity_coverage(
+            developer_timezone=developer.timezone or "UTC",
+            github_connected=gh_profile is not None,
+            github_last_synced_at=gh_profile.last_synced_at if gh_profile is not None else None,
+            github_bounds=gh_bounds,
+            leetcode_connected=lc_profile is not None,
+            leetcode_last_synced_at=lc_profile.last_synced_at if lc_profile is not None else None,
+            leetcode_bounds=lc_bounds,
+            start_date=start_date,
+            end_date=end_date,
+        )
 
     async def _rebuild_for_profile(
         self,
@@ -492,6 +446,7 @@ class ActivityService:
             timezone_name=profile.timezone,
             start_date=start_date.isoformat() if start_date else None,
             end_date=end_date.isoformat() if end_date else None,
+            session_id=self._session_id(),
         )
         if self._cache:
             cached = await self._cache.get_json(cache_key)
@@ -553,6 +508,7 @@ class ActivityService:
             timezone_name=profile.timezone,
             start_date=start_date.isoformat() if start_date else None,
             end_date=end_date.isoformat() if end_date else None,
+            session_id=self._session_id(),
         )
         if self._cache and reference_date is None:
             cached = await self._cache.get_json(cache_key)
@@ -608,6 +564,7 @@ class ActivityService:
             profile.slug,
             timezone_name=profile.timezone,
             reference_date=reference_date.isoformat() if reference_date else None,
+            session_id=self._session_id(),
         )
         if self._cache:
             cached = await self._cache.get_json(cache_key)

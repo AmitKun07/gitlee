@@ -4,22 +4,38 @@ from uuid import UUID
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.profile import DeveloperProfile
 from app.models.sync_job import SyncJob
 
 
 class SyncJobRepository:
-    """SQLAlchemy async repository for sync job tracking and idempotency."""
+    """SQLAlchemy async repository for sync job tracking, idempotency, and session scoping."""
 
-    def __init__(self, session: AsyncSession) -> None:
+    def __init__(self, session: AsyncSession, session_scope_id: UUID | None = None) -> None:
         self._session = session
+        self.session_scope_id = session_scope_id
 
     async def get_by_id(self, job_id: UUID) -> SyncJob | None:
-        """Fetch a sync job by UUID."""
-        return await self._session.get(SyncJob, job_id)
+        """Fetch a sync job by UUID, enforcing session scope when configured."""
+        if self.session_scope_id is None:
+            return await self._session.get(SyncJob, job_id)
+        stmt = (
+            select(SyncJob)
+            .join(DeveloperProfile, DeveloperProfile.id == SyncJob.developer_profile_id)
+            .where(
+                SyncJob.id == job_id,
+                DeveloperProfile.anonymous_session_id == self.session_scope_id,
+            )
+        )
+        return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def get_by_idempotency_key(self, idempotency_key: str) -> SyncJob | None:
         """Fetch an existing sync job matching the provided idempotency key."""
         stmt = select(SyncJob).where(SyncJob.idempotency_key == idempotency_key)
+        if self.session_scope_id is not None:
+            stmt = stmt.join(
+                DeveloperProfile, DeveloperProfile.id == SyncJob.developer_profile_id
+            ).where(DeveloperProfile.anonymous_session_id == self.session_scope_id)
         return (await self._session.execute(stmt)).scalar_one_or_none()
 
     async def create_job(

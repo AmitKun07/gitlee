@@ -5,6 +5,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import BaseModel, Field, field_validator
 
+from app.core.url_safety import validate_avatar_url
 from app.schemas.common import (
     DailyActivityRecord,
     GitHubActivityRecord,
@@ -32,7 +33,12 @@ class CreateDeveloperProfileRequest(BaseModel):
     slug: str | None = Field(default=None, min_length=1, max_length=100)
     timezone: str = Field(default="UTC", min_length=1, max_length=64)
     avatar_url: str | None = Field(default=None, max_length=512)
-    bio: str | None = None
+    bio: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _validate_avatar_url(cls, value: str | None) -> str | None:
+        return validate_avatar_url(value)
 
     @field_validator("display_name")
     @classmethod
@@ -64,7 +70,12 @@ class UpdateDeveloperProfileRequest(BaseModel):
     display_name: str | None = Field(default=None, min_length=1, max_length=150)
     timezone: str | None = Field(default=None, min_length=1, max_length=64)
     avatar_url: str | None = Field(default=None, max_length=512)
-    bio: str | None = None
+    bio: str | None = Field(default=None, max_length=2000)
+
+    @field_validator("avatar_url")
+    @classmethod
+    def _validate_avatar_url(cls, value: str | None) -> str | None:
+        return validate_avatar_url(value)
 
     @field_validator("display_name")
     @classmethod

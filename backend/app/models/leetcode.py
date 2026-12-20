@@ -4,7 +4,17 @@ import uuid
 from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import DateTime, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint
+from sqlalchemy import (
+    DateTime,
+    Float,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    text,
+)
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -12,17 +22,39 @@ from app.db.base import Base, TimestampMixin
 
 if TYPE_CHECKING:
     from app.models.profile import DeveloperProfile
+    from app.models.session import AnonymousSession
 
 
 class LeetCodeProfile(Base, TimestampMixin):
     """Linked LeetCode account metadata and summary stats."""
 
     __tablename__ = "leetcode_profiles"
+    __table_args__ = (
+        Index(
+            "uq_leetcode_profiles_session_username_lower",
+            "anonymous_session_id",
+            text("lower(username)"),
+            unique=True,
+            postgresql_where=text("anonymous_session_id IS NOT NULL"),
+        ),
+        Index(
+            "uq_leetcode_profiles_legacy_username_lower",
+            text("lower(username)"),
+            unique=True,
+            postgresql_where=text("anonymous_session_id IS NULL"),
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True),
         primary_key=True,
         default=uuid.uuid4,
+    )
+    anonymous_session_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True),
+        ForeignKey("anonymous_sessions.id", ondelete="CASCADE"),
+        nullable=True,
+        index=True,
     )
     developer_profile_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True),
@@ -30,7 +62,7 @@ class LeetCodeProfile(Base, TimestampMixin):
         nullable=True,
         unique=True,
     )
-    username: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    username: Mapped[str] = mapped_column(String(100), nullable=False, index=True)
     display_name: Mapped[str | None] = mapped_column(String(150), nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(String(512), nullable=True)
     bio: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -51,6 +83,9 @@ class LeetCodeProfile(Base, TimestampMixin):
     acceptance_rate: Mapped[float | None] = mapped_column(Float, nullable=True)
     last_synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
+    anonymous_session: Mapped[AnonymousSession | None] = relationship(
+        back_populates="leetcode_profiles"
+    )
     developer_profile: Mapped[DeveloperProfile | None] = relationship(
         back_populates="leetcode_profile"
     )

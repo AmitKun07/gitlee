@@ -1,8 +1,11 @@
 from datetime import UTC, date, datetime
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+from uuid import uuid4
 
 from httpx import ASGITransport, AsyncClient
 
+from app.api.dependencies import get_current_session
 from app.api.v1.endpoints.activity import get_activity_service
 from app.cache.store import CacheStore
 from app.db.session import get_db_session
@@ -191,6 +194,7 @@ async def test_activity_rebuild_endpoint_sync_and_async() -> None:
     )
 
     app.dependency_overrides[get_db_session] = fake_session
+    app.dependency_overrides[get_current_session] = lambda: SimpleNamespace(id=uuid4())
     app.dependency_overrides[get_activity_service] = lambda: service
     try:
         async with AsyncClient(

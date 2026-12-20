@@ -3,7 +3,12 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from app.repositories.activity import build_submission_dedup_key
-from app.schemas.activity import ActivitySummaryMetrics, StreakSummaryMetrics
+from app.schemas.activity import (
+    ActivityCoverageSchema,
+    ActivitySummaryMetrics,
+    ProviderCoverageItem,
+    StreakSummaryMetrics,
+)
 from app.schemas.common import (
     ActivityType,
     DailyActivityRecord,
@@ -228,3 +233,96 @@ def compute_activity_streaks(
         timezone=timezone_name,
         based_on_recorded_activity=True,
     )
+
+
+def build_activity_coverage(
+    *,
+    developer_timezone: str,
+    github_connected: bool,
+    github_last_synced_at: datetime | None,
+    github_bounds: tuple[date | None, date | None],
+    leetcode_connected: bool,
+    leetcode_last_synced_at: datetime | None,
+    leetcode_bounds: tuple[datetime | None, datetime | None],
+    start_date: date | None = None,
+    end_date: date | None = None,
+) -> ActivityCoverageSchema:
+    """Build truthful provider coverage metadata from persisted bounds and sync timestamps."""
+    if not github_connected:
+        gh_coverage = ProviderCoverageItem(
+            connected=False,
+            synced=False,
+            history_complete=False,
+            limitation="GitHub account is not connected.",
+        )
+    else:
+        gh_start, gh_end = github_bounds
+        gh_synced = github_last_synced_at is not None
+        has_contrib_rows = gh_start is not None and gh_end is not None
+        if not gh_synced:
+            gh_complete: bool | None = False
+            gh_note: str | None = "GitHub account connected but not yet synchronized."
+        elif not has_contrib_rows:
+            gh_complete = False
+            gh_note = (
+                "No GitHub contribution calendar records persisted "
+                "(contributions sync or GITHUB_TOKEN may be required)."
+            )
+        elif start_date is not None and end_date is not None:
+            gh_complete = gh_start <= start_date and gh_end >= end_date
+            gh_note = (
+                None
+                if gh_complete
+                else "Persisted GitHub contribution history covers only part of requested range."
+            )
+        else:
+            gh_complete = True
+            gh_note = None
+
+        gh_coverage = ProviderCoverageItem(
+            connected=True,
+            synced=gh_synced,
+            last_synced_at=github_last_synced_at,
+            coverage_start=gh_start,
+            coverage_end=gh_end,
+            history_complete=gh_complete,
+            limitation=gh_note,
+        )
+
+    if not leetcode_connected:
+        lc_coverage = ProviderCoverageItem(
+            connected=False,
+            synced=False,
+            history_complete=False,
+            limitation="LeetCode account is not connected.",
+        )
+    else:
+        lc_min_dt, lc_max_dt = leetcode_bounds
+        lc_synced = leetcode_last_synced_at is not None
+        lc_start = (
+            to_developer_local_date(lc_min_dt, developer_timezone)
+            if lc_min_dt is not None
+            else None
+        )
+        lc_end = (
+            to_developer_local_date(lc_max_dt, developer_timezone)
+            if lc_max_dt is not None
+            else None
+        )
+        lc_note = (
+            "LeetCode recentSubmissionList exposes a bounded recent submission window "
+            "(~20 records); historical submission coverage is incomplete."
+            if lc_synced
+            else "LeetCode account connected but not yet synchronized."
+        )
+        lc_coverage = ProviderCoverageItem(
+            connected=True,
+            synced=lc_synced,
+            last_synced_at=leetcode_last_synced_at,
+            coverage_start=lc_start,
+            coverage_end=lc_end,
+            history_complete=False,
+            limitation=lc_note,
+        )
+
+    return ActivityCoverageSchema(github=gh_coverage, leetcode=lc_coverage)

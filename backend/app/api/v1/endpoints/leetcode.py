@@ -3,8 +3,10 @@ from datetime import date
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.dependencies import get_current_session
 from app.cache.store import CacheStore
 from app.db.session import get_db_session
+from app.models.session import AnonymousSession
 from app.repositories.activity import (
     DailyActivityRepository,
     GitHubActivityRepository,
@@ -22,15 +24,24 @@ from app.services.profile import ProfileService
 router = APIRouter(prefix="/leetcode", tags=["leetcode"])
 
 
-def get_profile_service(session: AsyncSession = Depends(get_db_session)) -> ProfileService:
-    """Provide ProfileService wired with repository and Redis cache."""
-    return ProfileService(repository=ProfileRepository(session), cache=CacheStore())
+def get_profile_service(
+    session: AsyncSession = Depends(get_db_session),
+    current_session: AnonymousSession = Depends(get_current_session),
+) -> ProfileService:
+    """Provide session-scoped ProfileService wired with repository and Redis cache."""
+    return ProfileService(
+        repository=ProfileRepository(session, session_scope_id=current_session.id),
+        cache=CacheStore(),
+    )
 
 
-def get_activity_service(session: AsyncSession = Depends(get_db_session)) -> ActivityService:
-    """Provide ActivityService wired with repositories and Redis cache."""
+def get_activity_service(
+    session: AsyncSession = Depends(get_db_session),
+    current_session: AnonymousSession = Depends(get_current_session),
+) -> ActivityService:
+    """Provide session-scoped ActivityService wired with repositories and Redis cache."""
     return ActivityService(
-        profile_repo=ProfileRepository(session),
+        profile_repo=ProfileRepository(session, session_scope_id=current_session.id),
         github_activity_repo=GitHubActivityRepository(session),
         leetcode_submission_repo=LeetCodeSubmissionRepository(session),
         daily_activity_repo=DailyActivityRepository(session),
