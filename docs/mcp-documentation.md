@@ -7,7 +7,7 @@ The `gitlee` MCP server (`mcp-server/`) is an independent Python application bui
 - **Transport**: `stdio`
 - **Server Name**: `gitlee`
 - **Logging**: `stderr` only (never writes diagnostics to `stdout`)
-- **Backend Communication**: Shared pooled async `httpx` client (`GitleeBackendClient`) with Pydantic v2 schema validation targeting `GITLEE_API_BASE_URL` and clean lifespan shutdown (`aclose()`)
+- **Backend Communication**: Shared pooled async `httpx` client (`GitleeBackendClient`) with Pydantic v2 schema validation targeting `GITLEE_API_BASE_URL` and clean lifespan shutdown (`aclose()`). When targeting session-scoped endpoints, configure `GITLEE_SESSION_TOKEN` so `GitleeBackendClient` attaches the `X-Gitlee-Session` header.
 - **Database Isolation**: Does **not** import SQLAlchemy or connect directly to PostgreSQL or Redis
 
 ## Available Tools (11 Tools)

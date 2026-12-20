@@ -31,23 +31,25 @@ Gitlee separates presentation, API orchestration, provider integration adapters,
 
 ### 1. Frontend (`frontend/`)
 - Next.js 15 App Router with React 19 and TypeScript strict mode (`strict: true`).
-- Tailwind CSS v4 dark responsive dashboard shell with Overview (`/`), Compare (`/compare`), Analytics (`/analytics`), and Profile (`/profile`) routes.
-- Configured with TanStack Query (`QueryProvider`), Lucide React, Recharts, Zod, React Hook Form, Framer Motion, `date-fns`, and `shadcn/ui` utilities (`components.json`, `src/lib/utils.ts`).
+- Compact near-black developer-tool design system (`Electric Violet #8b5cf6` primary, `Cyan #22d3ee` secondary, monospaced headers and tabular metric numerals) mounted in a collapsible `AppShell` covering 10 routes: Overview (`/`), Profile (`/profile`), GitHub (`/github`), LeetCode (`/leetcode`), Unified Activity (`/activity`), Analytics (`/analytics`), Insights (`/insights`), Compare (`/compare`), AI Coach (`/ai-coach`), and Settings (`/settings`).
+- Configured with `SessionProvider` (cookie-based anonymous browser workspace bootstrap + cache reset on session replacement), TanStack Query (`QueryProvider`), Lucide React, Recharts, Zod, React Hook Form, Framer Motion, `date-fns`, and modular UI primitives (`src/components/ui/{button,card,badge,table}.tsx`).
 
 ### 2. Backend (`backend/`)
 Layered architecture under `backend/app/`:
-- `api/` & `api/v1/endpoints/`: HTTP routing, request/response schemas, health probes, and Phase 1A prepared route modules (`profiles`, `github`, `leetcode`, `activity`).
-- `core/`: Pydantic Settings (`config.py`) and structured stdout logging (`logging.py`).
+- `api/` & `api/v1/endpoints/`: HTTP routing, request/response schemas, health probes, and active domain endpoints (`profiles`, `github`, `leetcode`, `sync`, `activity`, `comparison`, `analytics`, `intelligence`, `ai`).
+- `core/`: Pydantic Settings (`config.py`), structured stdout logging (`logging.py`), anonymous session cookie/CSRF helpers (`session_security.py`), deterministic comparison helpers (`comparison_metrics.py`), and centralized analytics metric definitions/calculators (`analytics_metrics.py`).
 - `db/`: SQLAlchemy 2.0 async engine, `async_sessionmaker`, `DeclarativeBase`, and session DI (`get_db_session`).
-- `models/`: SQLAlchemy 2.x declarative models (`DeveloperProfile`, `GitHubProfile`, `LeetCodeProfile`, `GitHubActivity`, `LeetCodeSubmission`, `DailyActivity`, `SyncJob`).
-- `schemas/`: Normalized Pydantic v2 contracts (`NormalizedDeveloperProfile`, `GitHubActivityRecord`, `LeetCodeSubmissionRecord`, `LeetCodeStatsRecord`, `DailyActivityRecord`) and API response models.
-- `repositories/`: Protocol interfaces and SQLAlchemy async implementations encapsulating all database queries and idempotent PostgreSQL `ON CONFLICT` upserts.
-- `services/`: Business logic (`HealthService`, `ProfileService`, `ActivityService`, `SyncOrchestrationService`, and pure `normalization.py` daily aggregation/timezone conversion).
+- `models/`: SQLAlchemy 2.x declarative models (`AnonymousSession`, `DeveloperProfile`, `GitHubProfile`, `LeetCodeProfile`, `GitHubActivity`, `GitHubEvent`, `LeetCodeSubmission`, `DailyActivity`, `SyncJob`).
+- `schemas/`: Normalized Pydantic v2 contracts and domain response schemas (`session.py`, `activity.py`, `analytics.py`, `comparison.py`, `profile.py`).
+- `repositories/`: Protocol interfaces and SQLAlchemy async implementations encapsulating all database queries (`session`, `profile`, `activity`, `sync_job`, `comparison`, `analytics`).
+- `services/`: Business logic (`HealthService`, `SessionService`, `ProfileService`, `ActivityService`, `SyncOrchestrationService`, `ComparisonService`, `AnalyticsService`, and `normalization.py`).
+- `intelligence/`: Deterministic, rule-based Developer Intelligence Engine (`engine.py`, `service.py`, `schemas.py`, `analyzers/`, `rules/`).
+- `ai/`: Optional AI Developer Coach (`providers/` `mock`/`ollama`/`openai_compatible`, `context/` builder & sanitization, `prompts/`, `tools/` allowlisted service wrappers, `conversation/` ephemeral Redis store & guardrails).
 - `integrations/`: Isolated provider clients and adapters built on `BaseHTTPClient` (HTTPX pooling, explicit timeouts, retry policy, rate-limit header awareness):
   - `integrations/github/`: `GitHubClient`, `GitHubProfileAdapter`, `GitHubContributionAdapter`, `GitHubActivityAdapter`
   - `integrations/leetcode/`: `LeetCodeClient`, `LeetCodeProfileAdapter`, `LeetCodeSubmissionAdapter`, `LeetCodeStatisticsAdapter`
-- `cache/`: `RedisManager`, namespaced `CacheKeys` (`gitlee:v1:*`), `CacheTTL` policies, and `CacheStore`.
-- `tasks/`: Celery application (`celery_app.py`) using JSON serialization and Redis broker/result backend, periodic Beat jobs (`jobs/health.py`), and sync task templates (`jobs/sync.py`).
+- `cache/`: `RedisManager`, namespaced `CacheKeys` (`gitlee:v1:*` and per-session `gitlee:v1:session:{session_id}:*`), `CacheTTL` policies, and `CacheStore`.
+- `tasks/`: Celery application (`celery_app.py`) using JSON serialization and Redis broker/result backend, periodic Beat jobs (`jobs/health.py`, `jobs/session.py`), and sync task templates (`jobs/sync.py`).
 
 ### 3. MCP Server (`mcp-server/`)
 - Standalone Python application built on the official `mcp` Python SDK (`FastMCP("gitlee")`).

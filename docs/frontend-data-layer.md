@@ -16,11 +16,14 @@ Never hardcode `localhost` in frontend source code or expose server-side secrets
 
 ```text
 frontend/src/
-├── types/api/         # Exact TypeScript mirrors of FastAPI Pydantic v2 responses
-├── lib/api/           # Centralized HTTP client, URL builder, ApiError & error helpers
+├── types/             # Backend TypeScript mirrors (api/*) & session types (session.ts)
+├── lib/api/           # Centralized HTTP client (credentials: "include"), URL builder & ApiError
 ├── lib/query/         # QueryClient defaults, queryKeys factory, targeted invalidation
-├── providers/         # Root QueryProvider mounting QueryClientProvider cleanly
-├── services/          # Domain REST service functions (profiles, github, leetcode, activity, sync)
+├── lib/session/       # performSessionReplacement (cancel -> revoke -> clear -> fresh cookie)
+├── lib/layout/        # Navigation routes, group labels, breadcrumbs
+├── lib/theme/         # Centralized Electric Violet & Cyan chart tokens
+├── providers/         # SessionProvider + QueryProvider (AppProviders)
+├── services/          # Domain REST services (session, profiles, github, leetcode, activity, sync, etc.)
 └── hooks/
     ├── queries/       # TanStack Query read hooks + sync job polling hook
     └── mutations/     # TanStack Query mutation hooks with targeted invalidation
@@ -45,10 +48,14 @@ frontend/src/
 Identifiers (`slug`, `username`, `provider`) are lowercased/trimmed and filter objects are canonically sorted (`normalizeQueryParams`) so queries share stable cache keys.
 
 ### Query Hooks (`@/hooks/queries/*`)
-- Profiles: `useDeveloperProfile(slug)`, `useLookupDeveloper(provider, username)`
+- Session Hook (`@/hooks/use-session`): `useSession()` (`session`, `isLoading`, `isReplacingSession`, `refreshSession`, `startNewSession`, `updatePreferences`).
+- Profiles: `useSessionProfiles()`, `useDeveloperProfile(slug)`, `useLookupDeveloper(provider, username)`
 - GitHub: `useGitHubProfile(username)`, `useGitHubContributions(username, params)`, `useGitHubActivity(username, params)`
 - LeetCode: `useLeetCodeProfile(username)`, `useLeetCodeSubmissions(username, params)`, `useLeetCodeStatistics(username)`
 - Unified Activity: `useUnifiedActivityCalendar(slug, params)`, `useActivitySummary(slug, params)`, `useActivityStreaks(slug)`
+- Comparison: `useDeveloperComparison(request)`
+- Advanced Analytics & Intelligence: `useAnalyticsOverview(slug, params)`, `useAnalyticsTrends(slug, params)`, `useAnalyticsConsistency(slug, params)`, `useAnalyticsGitHub(slug, params)`, `useAnalyticsLeetCode(slug, params)`, `useIntelligenceInsights(slug, params)`, `useDevelopmentProfile(slug, params)`
+- AI Developer Coach: `useAIStatus()`, `useAIConversations(slug)`, `useAIConversation(slug, conversationId)`
 - Sync: `useSyncJobStatus(jobId)`, `useSyncJobPolling(...)`
 
 All hooks automatically guard `enabled` when required identifiers are missing and pass `AbortSignal` down to `fetch`.

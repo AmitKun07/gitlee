@@ -80,8 +80,15 @@ cd mcp-server
 
 ## Documentation
 
+- [Release Notes (v1.0.0)](docs/v1.0-release-notes.md)
+- [Changelog](CHANGELOG.md)
 - [Architecture Overview](docs/architecture.md)
+- [Anonymous Browser Session Architecture](docs/session-architecture.md)
+- [Security Threat Model](docs/security-threat-model.md)
+- [Deployment Guide & Checklist](docs/deployment-guide.md)
+- [Production Operational Runbooks](docs/production-runbooks.md)
 - [Database Schema](docs/database-schema.md)
 - [API Documentation](docs/api-documentation.md)
+- [Frontend Data Layer](docs/frontend-data-layer.md)
 - [MCP Server & Claude Desktop Integration](docs/mcp-documentation.md)
 - [MCP Tools Reference](mcp-server/README.md)
