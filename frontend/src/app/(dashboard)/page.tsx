@@ -1,3 +1,5 @@
-import { Activity, Code2, GitBranch, Trophy } from "lucide-react";
-const cards=[["GitHub contributions","—","Connect GitHub to see activity",GitBranch],["LeetCode solved","—","Connect LeetCode to see progress",Code2],["Current streak","—","No profile connected",Trophy],["Activity score","—","Waiting for profile data",Activity]] as const;
-export default function Home(){return <div className="content"><div className="title"><div><p className="eyebrow">YOUR DEVELOPER OVERVIEW</p><h1>Good to see you</h1><p>Connect your profiles to bring your coding activity together.</p></div><button>+ Add profile</button></div><section className="grid">{cards.map(([title,value,detail,Icon])=><article className="card" key={title}><div className="card-top"><span>{title}</span><Icon size={18}/></div><strong>{value}</strong><small>{detail}</small></article>)}</section><section className="grid lower"><article className="card wide"><h3>Unified activity</h3><p className="muted">Your contribution calendar will appear when profiles are connected.</p><div className="empty">No activity to display yet</div></article><article className="card"><h3>Recent activity</h3><div className="empty">Connect an account to see recent activity.</div></article></section></div>}
+import { DashboardOverview } from "@/components/dashboard/dashboard-overview";
+
+export default function HomePage() {
+  return <DashboardOverview />;
+}
