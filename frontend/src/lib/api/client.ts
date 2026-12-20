@@ -14,7 +14,7 @@ export type QueryParamValue = string | number | boolean | null | undefined;
 export type QueryParams = Record<string, QueryParamValue>;
 
 export interface ApiRequestOptions<TBody = unknown> {
-  method?: "GET" | "POST" | "PATCH" | "DELETE";
+  method?: "GET" | "POST" | "PATCH" | "PUT" | "DELETE";
   params?: QueryParams;
   body?: TBody;
   signal?: AbortSignal;
@@ -147,6 +147,7 @@ export class ApiClient {
         method: options.method ?? "GET",
         headers,
         body: serializedBody,
+        credentials: "include",
         signal: timeoutController.signal,
       });
     } catch (error) {
@@ -250,6 +251,14 @@ export class ApiClient {
     options?: Omit<ApiRequestOptions<TBody>, "method" | "body">,
   ): Promise<TResponse> {
     return this.request<TResponse, TBody>(path, { ...options, method: "PATCH", body });
+  }
+
+  public put<TResponse, TBody = unknown>(
+    path: string,
+    body: TBody,
+    options?: Omit<ApiRequestOptions<TBody>, "method" | "body">,
+  ): Promise<TResponse> {
+    return this.request<TResponse, TBody>(path, { ...options, method: "PUT", body });
   }
 
   public delete<TResponse>(

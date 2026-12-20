@@ -1,5 +1,7 @@
 import type { ActivityRangeParams } from "@/types/api/activity";
+import type { AnalyticsRangeParams } from "@/types/api/analytics";
 import type { PlatformProvider } from "@/types/api/common";
+import type { ComparisonRequest } from "@/types/api/comparison";
 import type { GitHubActivityParams, GitHubContributionsParams } from "@/types/api/github";
 import type { LeetCodeSubmissionsParams } from "@/types/api/leetcode";
 
@@ -29,6 +31,7 @@ export function normalizeQueryParams<T extends object>(params?: T): Record<strin
 export const queryKeys = {
   profiles: {
     all: ["profiles"] as const,
+    list: () => ["profiles", "list"] as const,
     details: () => ["profiles", "detail"] as const,
     detail: (slug: string) => ["profiles", "detail", normalizeId(slug)] as const,
     lookups: () => ["profiles", "lookup"] as const,
@@ -73,5 +76,67 @@ export const queryKeys = {
   sync: {
     all: ["sync"] as const,
     job: (jobId: string) => ["sync", "job", jobId.trim()] as const,
+  },
+
+  comparison: {
+    all: ["comparison"] as const,
+    detail: (request: ComparisonRequest) =>
+      [
+        "comparison",
+        "detail",
+        normalizeId(request.developer_a),
+        normalizeId(request.developer_b),
+        normalizeId(request.mode ?? "full"),
+        normalizeQueryParams({
+          from_date: request.from_date ?? undefined,
+          to_date: request.to_date ?? undefined,
+        }),
+      ] as const,
+  },
+
+  analytics: {
+    all: ["analytics"] as const,
+    forDeveloper: (slug: string) => ["analytics", normalizeId(slug)] as const,
+    overview: (slug: string, params?: AnalyticsRangeParams) =>
+      ["analytics", normalizeId(slug), "overview", normalizeQueryParams(params)] as const,
+    trends: (slug: string, params?: AnalyticsRangeParams) =>
+      ["analytics", normalizeId(slug), "trends", normalizeQueryParams(params)] as const,
+    consistency: (slug: string, params?: AnalyticsRangeParams) =>
+      ["analytics", normalizeId(slug), "consistency", normalizeQueryParams(params)] as const,
+    github: (slug: string, params?: AnalyticsRangeParams) =>
+      ["analytics", normalizeId(slug), "github", normalizeQueryParams(params)] as const,
+    leetcode: (slug: string, params?: AnalyticsRangeParams) =>
+      ["analytics", normalizeId(slug), "leetcode", normalizeQueryParams(params)] as const,
+  },
+
+  intelligence: {
+    all: ["intelligence"] as const,
+    forDeveloper: (slug: string) => ["intelligence", normalizeId(slug)] as const,
+    insights: (slug: string, params?: AnalyticsRangeParams) =>
+      ["intelligence", normalizeId(slug), "insights", normalizeQueryParams(params)] as const,
+    developmentProfile: (slug: string, params?: AnalyticsRangeParams) =>
+      [
+        "intelligence",
+        normalizeId(slug),
+        "development-profile",
+        normalizeQueryParams(params),
+      ] as const,
+  },
+
+  ai: {
+    all: ["ai"] as const,
+    status: () => ["ai", "status"] as const,
+    forDeveloper: (slug: string) => ["ai", "developer", normalizeId(slug)] as const,
+    conversations: (slug: string) => ["ai", "developer", normalizeId(slug), "conversations"] as const,
+    conversation: (slug: string, conversationId: string) =>
+      ["ai", "developer", normalizeId(slug), "conversation", conversationId.trim()] as const,
+  },
+
+  sharing: {
+    settings: (slug: string) => ["sharing", "settings", normalizeId(slug)] as const,
+  },
+
+  goals: {
+    progress: (slug: string) => ["goals", "progress", normalizeId(slug)] as const,
   },
 };

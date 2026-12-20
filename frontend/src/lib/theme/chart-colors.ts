@@ -1,0 +1,15 @@
+export const CHART_COLORS = {
+  primary: "#8b5cf6",
+  primaryHover: "#7c3aed",
+  primarySoft: "rgba(139, 92, 246, 0.22)",
+  secondary: "#22d3ee",
+  secondarySoft: "rgba(34, 211, 238, 0.22)",
+  success: "#22c55e",
+  warning: "#eab308",
+  danger: "#ef4444",
+  muted: "#71717a",
+  grid: "rgba(255, 255, 255, 0.06)",
+  tooltipBg: "#111115",
+  tooltipBorder: "#222229",
+  axisText: "#71717a",
+} as const;

@@ -14,6 +14,12 @@ export type {
   UpdateDeveloperProfileInput,
 } from "@/types/api/profile";
 
+export function listDeveloperProfiles(
+  requestOptions?: RequestOptions,
+): Promise<DeveloperProfile[]> {
+  return apiClient.get<DeveloperProfile[]>("/api/v1/profiles", requestOptions);
+}
+
 export function createDeveloperProfile(
   data: CreateDeveloperProfileInput,
   requestOptions?: RequestOptions,

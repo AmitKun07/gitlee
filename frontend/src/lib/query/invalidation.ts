@@ -6,7 +6,11 @@ export async function invalidateUnifiedActivity(
   slug: string,
 ): Promise<void> {
   if (!slug.trim()) return;
-  await queryClient.invalidateQueries({ queryKey: queryKeys.activity.forDeveloper(slug) });
+  await Promise.all([
+    queryClient.invalidateQueries({ queryKey: queryKeys.activity.forDeveloper(slug) }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.analytics.forDeveloper(slug) }),
+    queryClient.invalidateQueries({ queryKey: queryKeys.intelligence.forDeveloper(slug) }),
+  ]);
 }
 
 export async function invalidateDeveloperProfile(
@@ -14,9 +18,15 @@ export async function invalidateDeveloperProfile(
   slug: string,
   lookups?: { githubUsername?: string | null; leetcodeUsername?: string | null },
 ): Promise<void> {
-  const tasks: Array<Promise<void>> = [];
+  const tasks: Array<Promise<void>> = [
+    queryClient.invalidateQueries({ queryKey: queryKeys.profiles.list() }),
+  ];
   if (slug.trim()) {
-    tasks.push(queryClient.invalidateQueries({ queryKey: queryKeys.profiles.detail(slug) }));
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: queryKeys.profiles.detail(slug) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.analytics.forDeveloper(slug) }),
+      queryClient.invalidateQueries({ queryKey: queryKeys.intelligence.forDeveloper(slug) }),
+    );
   }
   if (lookups?.githubUsername?.trim()) {
     tasks.push(
@@ -57,6 +67,23 @@ export async function invalidateGitHubQueries(
     tasks.push(
       queryClient.invalidateQueries({ queryKey: queryKeys.profiles.detail(developerSlug) }),
       invalidateUnifiedActivity(queryClient, developerSlug),
+    );
+  }
+  await Promise.all(tasks);
+}
+
+export async function invalidateAIConversations(
+  queryClient: QueryClient,
+  slug: string,
+  conversationId?: string | null,
+): Promise<void> {
+  if (!slug.trim()) return;
+  const tasks: Array<Promise<void>> = [
+    queryClient.invalidateQueries({ queryKey: queryKeys.ai.conversations(slug) }),
+  ];
+  if (conversationId?.trim()) {
+    tasks.push(
+      queryClient.invalidateQueries({ queryKey: queryKeys.ai.conversation(slug, conversationId) }),
     );
   }
   await Promise.all(tasks);

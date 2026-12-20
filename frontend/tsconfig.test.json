@@ -8,6 +8,7 @@
     "outDir": ".test-dist",
     "rootDir": ".",
     "incremental": false,
+    "jsx": "react-jsx",
     "plugins": []
   },
   "include": ["src/**/*.ts", "src/**/*.tsx", "tests/**/*.ts"]
