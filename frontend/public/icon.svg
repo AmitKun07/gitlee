@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Gitlee App Icon">
+  <defs>
+    <linearGradient id="icon-grad" x1="6" y1="6" x2="58" y2="58" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8B5CF6" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+  </defs>
+  <rect width="64" height="64" rx="16" fill="#0B0F14" />
+  <rect x="2" y="2" width="60" height="60" rx="14" stroke="url(#icon-grad)" stroke-width="3" fill="none" />
+  <path
+    d="M45 22A16 16 0 1 0 47.5 39H34"
+    stroke="url(#icon-grad)"
+    stroke-width="6.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <circle cx="46" cy="22" r="3.8" fill="#22D3EE" />
+  <circle cx="34" cy="39" r="3.2" fill="#8B5CF6" />
+</svg>

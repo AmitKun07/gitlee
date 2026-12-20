@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none" role="img" aria-label="Gitlee Mark">
+  <defs>
+    <linearGradient id="gitlee-grad" x1="8" y1="8" x2="56" y2="56" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#8B5CF6" />
+      <stop offset="100%" stop-color="#22D3EE" />
+    </linearGradient>
+    <linearGradient id="gitlee-surface" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#111827" />
+      <stop offset="100%" stop-color="#0B0F14" />
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="url(#gitlee-surface)" stroke="url(#gitlee-grad)" stroke-width="2.5" />
+  <!-- Geometric G + code bracket arc -->
+  <path
+    d="M44 21.5A15.5 15.5 0 1 0 46.5 39H33.5"
+    stroke="url(#gitlee-grad)"
+    stroke-width="6"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <!-- Telemetry / contribution node connector -->
+  <path d="M22 40L29 31L36 35L45 23" stroke="#E5E7EB" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" opacity="0.9" />
+  <circle cx="22" cy="40" r="2.8" fill="#8B5CF6" />
+  <circle cx="29" cy="31" r="2.8" fill="#A78BFA" />
+  <circle cx="45" cy="23" r="3.2" fill="#22D3EE" />
+</svg>

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 180 44" fill="none" role="img" aria-label="Gitlee">
+  <text
+    x="2"
+    y="32"
+    fill="#E5E7EB"
+    font-family="JetBrains Mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
+    font-size="30"
+    font-weight="700"
+    letter-spacing="-0.03em"
+  >Gitlee</text>
+  <circle cx="122" cy="26" r="4" fill="#22D3EE" />
+</svg>
