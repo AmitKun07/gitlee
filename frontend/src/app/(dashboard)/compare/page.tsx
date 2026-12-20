@@ -1,1 +1,5 @@
-export default function Compare(){return <div className="content"><p className="eyebrow">SIDE BY SIDE</p><h1>Developer comparison</h1><p>Compare public developer activity. No profiles connected yet.</p><section className="card compare"><label>Developer one<input placeholder="GitHub username"/></label><label>Developer two<input placeholder="GitHub username"/></label><label>Comparison mode<select><option>Full developer comparison</option><option>GitHub comparison</option><option>LeetCode comparison</option></select></label><button>Compare developers</button></section></div>}
+import { ComparisonWorkspace } from "@/components/comparison/comparison-workspace";
+
+export default function ComparePage() {
+  return <ComparisonWorkspace />;
+}
