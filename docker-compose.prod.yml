@@ -1,0 +1,32 @@
+services:
+  migrate:
+    environment:
+      ENVIRONMENT: production
+
+  backend:
+    restart: always
+    environment:
+      ENVIRONMENT: production
+      DEBUG: "false"
+      LOG_FORMAT: json
+      GITLEE_SESSION_COOKIE_SECURE: "true"
+      GITLEE_TRUSTED_PROXY_HEADERS: "true"
+    ports: !override
+      - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+
+  worker:
+    restart: always
+    environment:
+      ENVIRONMENT: production
+      LOG_FORMAT: json
+
+  beat:
+    restart: always
+    environment:
+      ENVIRONMENT: production
+      LOG_FORMAT: json
+
+  frontend:
+    restart: always
+    ports: !override
+      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"

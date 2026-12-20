@@ -9,8 +9,6 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-gitlee}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gitlee}
       POSTGRES_DB: ${POSTGRES_DB:-gitlee}
-    ports:
-      - "${POSTGRES_PORT:-5432}:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     networks:
@@ -26,9 +24,14 @@ services:
     image: redis:7-alpine
     container_name: gitlee-redis
     restart: unless-stopped
-    command: [ "redis-server", "--appendonly", "yes" ]
-    ports:
-      - "${REDIS_PORT:-6379}:6379"
+    command:
+      - "redis-server"
+      - "--appendonly"
+      - "yes"
+      - "--maxmemory"
+      - "256mb"
+      - "--maxmemory-policy"
+      - "allkeys-lru"
     volumes:
       - redis_data:/data
     networks:
@@ -40,15 +43,15 @@ services:
       retries: 5
       start_period: 5s
 
-  backend:
+  migrate:
     build:
       context: ./backend
       dockerfile: Dockerfile
-    container_name: gitlee-backend
-    restart: unless-stopped
+    container_name: gitlee-migrate
+    restart: "no"
+    command: [ "alembic", "upgrade", "head" ]
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
-      LOG_LEVEL: ${LOG_LEVEL:-INFO}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_USER: ${POSTGRES_USER:-gitlee}
@@ -56,6 +59,48 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:-gitlee}
       REDIS_URL: redis://redis:6379/0
       CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - gitlee-net
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: gitlee-backend
+    restart: unless-stopped
+    stop_grace_period: 30s
+    environment:
+      ENVIRONMENT: ${ENVIRONMENT:-development}
+      DEBUG: ${DEBUG:-false}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-auto}
+      POSTGRES_HOST: postgres
+      POSTGRES_PORT: 5432
+      POSTGRES_USER: ${POSTGRES_USER:-gitlee}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gitlee}
+      POSTGRES_DB: ${POSTGRES_DB:-gitlee}
+      REDIS_URL: redis://redis:6379/0
+      CORS_ORIGINS: ${CORS_ORIGINS:-["http://localhost:3000","http://127.0.0.1:3000"]}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITLEE_SESSION_COOKIE_NAME: ${GITLEE_SESSION_COOKIE_NAME:-gitlee_session}
+      GITLEE_SESSION_TTL_HOURS: ${GITLEE_SESSION_TTL_HOURS:-168}
+      GITLEE_SESSION_MAX_LIFETIME_DAYS: ${GITLEE_SESSION_MAX_LIFETIME_DAYS:-30}
+      GITLEE_SESSION_COOKIE_SAMESITE: ${GITLEE_SESSION_COOKIE_SAMESITE:-lax}
+      GITLEE_SESSION_MAX_PROFILES: ${GITLEE_SESSION_MAX_PROFILES:-10}
+      GITLEE_SESSION_MAX_PROVIDER_LINKS: ${GITLEE_SESSION_MAX_PROVIDER_LINKS:-20}
+      GITLEE_METRICS_ENABLED: ${GITLEE_METRICS_ENABLED:-true}
+      GITLEE_TRUSTED_PROXY_HEADERS: ${GITLEE_TRUSTED_PROXY_HEADERS:-false}
+      GITLEE_ALLOW_PRIVATE_PROVIDER_HOSTS: ${GITLEE_ALLOW_PRIVATE_PROVIDER_HOSTS:-false}
+      GITLEE_ALLOW_PRIVATE_AI_HOSTS: ${GITLEE_ALLOW_PRIVATE_AI_HOSTS:-true}
+      GITLEE_API_RATE_LIMIT_ENABLED: ${GITLEE_API_RATE_LIMIT_ENABLED:-true}
+      GITLEE_AI_ENABLED: ${GITLEE_AI_ENABLED:-false}
+      GITLEE_AI_PROVIDER: ${GITLEE_AI_PROVIDER:-mock}
+      GITLEE_AI_MODEL: ${GITLEE_AI_MODEL:-qwen2.5:7b-instruct}
+      GITLEE_AI_BASE_URL: ${GITLEE_AI_BASE_URL:-http://localhost:11434}
+      GITLEE_AI_API_KEY: ${GITLEE_AI_API_KEY:-}
     ports:
       - "${BACKEND_PORT:-8000}:8000"
     depends_on:
@@ -63,6 +108,8 @@ services:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - gitlee-net
     healthcheck:
@@ -78,21 +125,26 @@ services:
       dockerfile: Dockerfile
     container_name: gitlee-worker
     restart: unless-stopped
-    command: [ "celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=info" ]
+    stop_grace_period: 30s
+    command: [ "celery", "-A", "app.tasks.celery_app", "worker", "--loglevel=info", "--concurrency=4" ]
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-auto}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_USER: ${POSTGRES_USER:-gitlee}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-gitlee}
       POSTGRES_DB: ${POSTGRES_DB:-gitlee}
       REDIS_URL: redis://redis:6379/0
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
     depends_on:
       postgres:
         condition: service_healthy
       redis:
         condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     networks:
       - gitlee-net
     healthcheck:
@@ -108,10 +160,12 @@ services:
       dockerfile: Dockerfile
     container_name: gitlee-beat
     restart: unless-stopped
+    stop_grace_period: 20s
     command: [ "celery", "-A", "app.tasks.celery_app", "beat", "--loglevel=info" ]
     environment:
       ENVIRONMENT: ${ENVIRONMENT:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      LOG_FORMAT: ${LOG_FORMAT:-auto}
       POSTGRES_HOST: postgres
       POSTGRES_PORT: 5432
       POSTGRES_USER: ${POSTGRES_USER:-gitlee}
@@ -131,10 +185,13 @@ services:
       context: ./frontend
       dockerfile: Dockerfile
       args:
+        NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
         NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     container_name: gitlee-frontend
     restart: unless-stopped
+    stop_grace_period: 20s
     environment:
+      NEXT_PUBLIC_API_BASE_URL: ${NEXT_PUBLIC_API_BASE_URL:-http://localhost:8000}
       NEXT_PUBLIC_API_URL: ${NEXT_PUBLIC_API_URL:-http://localhost:8000}
     ports:
       - "${FRONTEND_PORT:-3000}:3000"

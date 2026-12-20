@@ -10,10 +10,10 @@ $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 
 if ($Mode -eq "docker") {
-    Write-Host "Starting full Gitlee stack via Docker Compose..." -ForegroundColor Cyan
+    Write-Host "Starting full Gitlee stack via Docker Compose (base + dev)..." -ForegroundColor Cyan
     Push-Location $RepoRoot
     try {
-        & docker compose up --build
+        & docker compose -f docker-compose.yml -f docker-compose.dev.yml up --build
     } finally {
         Pop-Location
     }
@@ -23,7 +23,7 @@ if ($Mode -eq "docker") {
 Write-Host "Starting PostgreSQL 17 and Redis 7 containers..." -ForegroundColor Cyan
 Push-Location $RepoRoot
 try {
-    & docker compose up -d postgres redis
+    & docker compose -f docker-compose.yml -f docker-compose.dev.yml up -d postgres redis
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to start postgres and redis containers."
     }

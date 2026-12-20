@@ -93,7 +93,8 @@ function Initialize-PythonVenv {
         throw "Failed to upgrade pip in $venvDir"
     }
 
-    $reqFile = Join-Path $ProjectDir "requirements.txt"
+    $reqDevFile = Join-Path $ProjectDir "requirements-dev.txt"
+    $reqFile = if (Test-Path $reqDevFile) { $reqDevFile } else { Join-Path $ProjectDir "requirements.txt" }
     & $venvPython -m pip install -r $reqFile
     if ($LASTEXITCODE -ne 0) {
         throw "Failed to install requirements from $reqFile"

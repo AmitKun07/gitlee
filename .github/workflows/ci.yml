@@ -8,7 +8,7 @@ on:
 
 jobs:
   frontend:
-    name: Frontend (Lint, Typecheck, Build)
+    name: Frontend (Lint, Typecheck, Tests, Build)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -23,10 +23,11 @@ jobs:
       - run: npm ci
       - run: npm run lint
       - run: npm run typecheck
+      - run: npm run test
       - run: npm run build
 
   backend:
-    name: Backend (Ruff, Pytest, Alembic)
+    name: Backend (Ruff, Alembic, Pytest)
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -59,7 +60,7 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
       - run: ruff check app tests alembic
       - run: alembic upgrade head
         env:
@@ -70,6 +71,9 @@ jobs:
       - run: pytest -v
         env:
           POSTGRES_HOST: localhost
+          POSTGRES_USER: gitlee
+          POSTGRES_PASSWORD: gitlee
+          POSTGRES_DB: gitlee
           REDIS_URL: redis://localhost:6379/0
 
   mcp-server:
@@ -83,13 +87,28 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - run: pip install -r requirements.txt
+      - run: pip install -r requirements-dev.txt
       - run: ruff check app tests
       - run: pytest -v
 
   docker:
-    name: Docker Compose Validation
+    name: Docker Compose & Image Build Verification
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - run: docker compose config -q
+      - run: docker compose -f docker-compose.yml -f docker-compose.dev.yml config -q
+      - run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./backend
+          push: false
+          load: false
+          tags: gitlee-backend:${{ github.sha }}
+      - uses: docker/build-push-action@v6
+        with:
+          context: ./frontend
+          push: false
+          load: false
+          tags: gitlee-frontend:${{ github.sha }}
