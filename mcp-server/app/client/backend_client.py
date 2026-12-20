@@ -89,12 +89,16 @@ class GitleeBackendClient:
     def _get_client(self) -> httpx.AsyncClient:
         if self._client is None or self._client.is_closed:
             limits = httpx.Limits(max_connections=20, max_keepalive_connections=10)
+            headers = {"Accept": "application/json"}
+            token = (self._settings.gitlee_session_token or "").strip()
+            if token:
+                headers["X-Gitlee-Session"] = token
             self._client = httpx.AsyncClient(
                 base_url=self._base_url,
                 timeout=httpx.Timeout(self._timeout),
                 limits=limits,
                 transport=self._transport,
-                headers={"Accept": "application/json"},
+                headers=headers,
             )
         return self._client
 

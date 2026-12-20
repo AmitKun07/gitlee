@@ -368,3 +368,32 @@ async def test_client_handles_timeout_connection_invalid_json_and_bad_schema() -
     ) as bad_schema_client:
         with pytest.raises(BackendResponseError, match="Unexpected response schema"):
             await bad_schema_client.get_github_profile("octocat")
+
+
+async def test_client_forwards_explicit_session_token_header() -> None:
+    captured_headers: dict[str, str] = {}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured_headers.update(dict(request.headers))
+        return httpx.Response(
+            200,
+            json={
+                "status": "healthy",
+                "service": "Gitlee API",
+                "version": "0.1.0",
+                "environment": "test",
+                "checks": {},
+                "timestamp": "2026-12-20T00:00:00Z",
+            },
+        )
+
+    settings = MCPSettings(
+        gitlee_api_base_url="http://mock-backend",
+        gitlee_session_token="sess-token-xyz",
+    )
+    async with GitleeBackendClient(
+        settings=settings, transport=httpx.MockTransport(handler)
+    ) as client:
+        await client.get_health()
+
+    assert captured_headers.get("x-gitlee-session") == "sess-token-xyz"

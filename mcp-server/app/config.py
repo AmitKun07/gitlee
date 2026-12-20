@@ -18,6 +18,7 @@ class MCPSettings(BaseSettings):
     gitlee_api_base_url: str = "http://localhost:8000"
     gitlee_api_timeout_seconds: float = 10.0
     gitlee_mcp_log_level: str = "INFO"
+    gitlee_session_token: str | None = None
 
     @field_validator("gitlee_api_base_url")
     @classmethod
