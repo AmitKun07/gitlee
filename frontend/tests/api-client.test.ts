@@ -10,6 +10,7 @@ import {
   isRetryableApiError,
   isValidationApiError,
   resolveApiUrl,
+  validateApiBaseUrl,
 } from "@/lib/api";
 
 const originalEnvBase = process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -45,6 +46,35 @@ describe("API config and URL helpers", () => {
 
     process.env.NEXT_PUBLIC_SITE_URL = "https://custom.example.com/";
     assert.equal(getSiteUrl(), "https://custom.example.com");
+  });
+
+  it("explicitly validates missing, malformed, and unsupported protocol API URLs", async () => {
+    assert.equal(validateApiBaseUrl("").reason, "missing");
+    assert.equal(validateApiBaseUrl("not-a-valid-url").reason, "invalid_url");
+    assert.equal(validateApiBaseUrl("ftp://api.example.com").reason, "unsupported_protocol");
+    assert.equal(validateApiBaseUrl("https://api.example.com/").baseUrl, "https://api.example.com");
+
+    const invalidClient = new ApiClient({
+      baseUrl: "not-a-valid-url",
+      fetchImpl: async () => {
+        throw new Error("fetch should not be called for invalid configuration");
+      },
+    });
+    await assert.rejects(
+      () => invalidClient.post("/api/v1/session"),
+      (err: unknown) => err instanceof ApiError && err.category === "configuration",
+    );
+
+    const missingClient = new ApiClient({
+      baseUrl: "",
+      fetchImpl: async () => {
+        throw new Error("fetch should not be called when base URL is missing on SSR/prod");
+      },
+    });
+    await assert.rejects(
+      () => missingClient.post("/api/v1/session"),
+      (err: unknown) => err instanceof ApiError && err.category === "configuration",
+    );
   });
 
   it("serializes and sorts query parameters cleanly without empty values", () => {

@@ -1,5 +1,12 @@
 export const DEFAULT_REQUEST_TIMEOUT_MS = 15_000;
 
+export interface ApiConfigValidation {
+  valid: boolean;
+  baseUrl: string;
+  reason: "missing" | "invalid_url" | "unsupported_protocol" | null;
+  message: string | null;
+}
+
 /**
  * Resolve the backend base URL from public Next.js environment variables.
  * Prefers NEXT_PUBLIC_API_BASE_URL and falls back to NEXT_PUBLIC_API_URL for
@@ -11,6 +18,50 @@ export function getApiBaseUrl(): string {
     process.env.NEXT_PUBLIC_API_URL?.trim() ||
     "";
   return configured.replace(/\/+$/, "");
+}
+
+/**
+ * Explicitly validate the configured API base URL, distinguishing missing
+ * configuration from malformed or unsupported non-HTTP(S) URLs.
+ */
+export function validateApiBaseUrl(rawBaseUrl?: string): ApiConfigValidation {
+  const raw = (rawBaseUrl !== undefined ? rawBaseUrl : getApiBaseUrl()).trim();
+  if (!raw) {
+    return {
+      valid: false,
+      baseUrl: "",
+      reason: "missing",
+      message: "Gitlee API base URL is not configured (set NEXT_PUBLIC_API_BASE_URL).",
+    };
+  }
+
+  let parsed: URL;
+  try {
+    parsed = new URL(raw);
+  } catch {
+    return {
+      valid: false,
+      baseUrl: raw,
+      reason: "invalid_url",
+      message: `Gitlee API base URL is invalid ('${raw}'). Expected a valid http:// or https:// URL.`,
+    };
+  }
+
+  if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+    return {
+      valid: false,
+      baseUrl: raw,
+      reason: "unsupported_protocol",
+      message: `Gitlee API base URL must use http:// or https:// (got '${parsed.protocol}').`,
+    };
+  }
+
+  return {
+    valid: true,
+    baseUrl: raw.replace(/\/+$/, ""),
+    reason: null,
+    message: null,
+  };
 }
 
 /**

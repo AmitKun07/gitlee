@@ -11,26 +11,35 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { formatApiError } from "@/lib/api/errors";
+import {
+  classifySessionBootError,
+  createSingleFlightBoot,
+  type SessionBootStatus,
+} from "@/lib/session/boot-state";
 import { performSessionReplacement } from "@/lib/session/reset";
 import {
   initializeOrReuseSession,
   refreshSession as apiRefreshSession,
   updateSessionPreferences as apiUpdatePreferences,
 } from "@/services/session";
+import type { ApiErrorCategory } from "@/types/api/common";
 import type {
   SessionPreferencesUpdateRequest,
   SessionStatusResponse,
 } from "@/types/session";
 
-export type SessionBootStatus = "initializing" | "ready" | "error";
+export type { SessionBootStatus };
 
 export interface SessionContextValue {
   session: SessionStatusResponse | null;
   status: SessionBootStatus;
   error: string | null;
+  errorCategory: ApiErrorCategory | "unknown" | null;
+  errorTitle: string | null;
   sessionGeneration: number;
   isReplacingSession: boolean;
+  isRetrying: boolean;
+  retrySessionInitialization: () => Promise<void>;
   refreshSession: () => Promise<void>;
   startNewSession: () => Promise<void>;
   updatePreferences: (payload: SessionPreferencesUpdateRequest) => Promise<void>;
@@ -38,29 +47,28 @@ export interface SessionContextValue {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-let inFlightBootPromise: Promise<SessionStatusResponse> | null = null;
-
-function bootSessionOnce(): Promise<SessionStatusResponse> {
-  if (!inFlightBootPromise) {
-    inFlightBootPromise = initializeOrReuseSession().finally(() => {
-      inFlightBootPromise = null;
-    });
-  }
-  return inFlightBootPromise;
-}
+const bootSessionOnce = createSingleFlightBoot(initializeOrReuseSession);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const [session, setSession] = useState<SessionStatusResponse | null>(null);
   const [status, setStatus] = useState<SessionBootStatus>("initializing");
   const [error, setError] = useState<string | null>(null);
+  const [errorCategory, setErrorCategory] = useState<ApiErrorCategory | "unknown" | null>(null);
+  const [errorTitle, setErrorTitle] = useState<string | null>(null);
   const [sessionGeneration, setSessionGeneration] = useState<number>(1);
   const [isReplacingSession, setIsReplacingSession] = useState<boolean>(false);
+  const [isRetrying, setIsRetrying] = useState<boolean>(false);
   const mountedRef = useRef(true);
 
-  const runInit = useCallback(async () => {
+  const runInit = useCallback(async (isManualRetry = false) => {
+    if (isManualRetry) {
+      setIsRetrying(true);
+    }
     setStatus("initializing");
     setError(null);
+    setErrorCategory(null);
+    setErrorTitle(null);
     try {
       const result = await bootSessionOnce();
       if (!mountedRef.current) return;
@@ -68,22 +76,37 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setStatus("ready");
     } catch (err) {
       if (!mountedRef.current) return;
-      setError(formatApiError(err));
-      setStatus("error");
+      const classified = classifySessionBootError(err);
+      setError(classified.message);
+      setErrorCategory(classified.category);
+      setErrorTitle(classified.title);
+      setStatus(classified.status);
+    } finally {
+      if (mountedRef.current && isManualRetry) {
+        setIsRetrying(false);
+      }
     }
   }, []);
 
   useEffect(() => {
     mountedRef.current = true;
-    void runInit();
+    void runInit(false);
     return () => {
       mountedRef.current = false;
     };
   }, [runInit]);
 
+  const retrySessionInitialization = useCallback(async () => {
+    await runInit(true);
+  }, [runInit]);
+
   const refreshSession = useCallback(async () => {
     const next = await apiRefreshSession();
     setSession(next);
+    setStatus("ready");
+    setError(null);
+    setErrorCategory(null);
+    setErrorTitle(null);
   }, []);
 
   const updatePreferences = useCallback(async (payload: SessionPreferencesUpdateRequest) => {
@@ -106,6 +129,8 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       setSessionGeneration((prev) => prev + 1);
       setStatus("ready");
       setError(null);
+      setErrorCategory(null);
+      setErrorTitle(null);
     } finally {
       setIsReplacingSession(false);
     }
@@ -116,8 +141,12 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       session,
       status,
       error,
+      errorCategory,
+      errorTitle,
       sessionGeneration,
       isReplacingSession,
+      isRetrying,
+      retrySessionInitialization,
       refreshSession,
       startNewSession,
       updatePreferences,
@@ -126,81 +155,17 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       session,
       status,
       error,
+      errorCategory,
+      errorTitle,
       sessionGeneration,
       isReplacingSession,
+      isRetrying,
+      retrySessionInitialization,
       refreshSession,
       startNewSession,
       updatePreferences,
     ],
   );
-
-  if (status === "initializing") {
-    return (
-      <SessionContext.Provider value={value}>
-        <div
-          style={{
-            minHeight: "100vh",
-            display: "grid",
-            placeItems: "center",
-            background: "var(--bg)",
-            color: "var(--text)",
-            padding: 24,
-          }}
-          role="status"
-          aria-live="polite"
-        >
-          <div
-            className="card"
-            style={{
-              maxWidth: 420,
-              width: "100%",
-              display: "grid",
-              gap: 8,
-            }}
-          >
-            <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
-              <span className="brand-dot" />
-              <span className="mono" style={{ fontSize: 12, fontWeight: 700, letterSpacing: "0.08em" }}>
-                INITIALIZING GITLEE SESSION...
-              </span>
-            </div>
-            <p style={{ margin: 0, fontSize: 12.5 }}>Preparing your developer workspace.</p>
-          </div>
-        </div>
-      </SessionContext.Provider>
-    );
-  }
-
-  if (status === "error") {
-    return (
-      <SessionContext.Provider value={value}>
-        <div
-          style={{
-            minHeight: "100vh",
-            display: "grid",
-            placeItems: "center",
-            background: "var(--bg)",
-            color: "var(--text)",
-            padding: 24,
-          }}
-        >
-          <div className="card" style={{ maxWidth: 460, width: "100%", display: "grid", gap: 12 }}>
-            <div className="mono" style={{ fontSize: 12, fontWeight: 700 }}>
-              SESSION INITIALIZATION FAILED
-            </div>
-            <div className="alert-banner alert-error" role="alert">
-              {error ?? "Unable to initialize anonymous browser session."}
-            </div>
-            <div>
-              <button type="button" onClick={() => void runInit()}>
-                Retry session initialization
-              </button>
-            </div>
-          </div>
-        </div>
-      </SessionContext.Provider>
-    );
-  }
 
   return (
     <SessionContext.Provider value={value}>

@@ -73,9 +73,10 @@ export function DashboardOverview() {
     setShowOnboarding(false);
   };
 
-  const { session } = useSession();
-  const sessionProfilesQuery = useSessionProfiles({ enabled: Boolean(session) });
-  const profileQuery = useDeveloperProfile(activeSlug);
+  const { session, status: sessionStatus } = useSession();
+  const isSessionReady = sessionStatus === "ready" && Boolean(session);
+  const sessionProfilesQuery = useSessionProfiles({ enabled: isSessionReady });
+  const profileQuery = useDeveloperProfile(activeSlug, { enabled: isSessionReady });
   const hasProfile = Boolean(profileQuery.data);
   const resolvedSlug = profileQuery.data?.slug ?? null;
   const sessionProfiles = sessionProfilesQuery.data ?? [];

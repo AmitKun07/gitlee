@@ -2,6 +2,7 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   getApiBaseUrl,
   resolveApiUrl,
+  validateApiBaseUrl,
 } from "@/lib/api/config";
 import {
   ApiError,
@@ -75,14 +76,22 @@ export class ApiClient {
     path: string,
     options: ApiRequestOptions<TBody> = {},
   ): Promise<TResponse> {
-    const baseUrl = this.baseUrlOverride ?? options.baseUrl ?? getApiBaseUrl();
-    const url = resolveApiUrl(path, { baseUrl, params: options.params });
+    const rawBaseUrl = this.baseUrlOverride ?? options.baseUrl ?? getApiBaseUrl();
+    const configValidation = validateApiBaseUrl(rawBaseUrl);
+    const url = resolveApiUrl(path, { baseUrl: configValidation.baseUrl, params: options.params });
 
-    if (!baseUrl && (typeof window === "undefined" || process.env.NODE_ENV === "production")) {
+    if (
+      !configValidation.valid &&
+      (configValidation.reason !== "missing" ||
+        typeof window === "undefined" ||
+        process.env.NODE_ENV === "production")
+    ) {
       throw new ApiError({
         status: null,
         category: "configuration",
-        message: "Gitlee API base URL is not configured (set NEXT_PUBLIC_API_BASE_URL).",
+        message:
+          configValidation.message ??
+          "Gitlee API base URL is not configured (set NEXT_PUBLIC_API_BASE_URL).",
         url,
       });
     }

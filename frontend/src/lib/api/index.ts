@@ -1,6 +1,13 @@
 export { ApiClient, apiClient, apiRequest } from "@/lib/api/client";
 export type { ApiClientConfig, ApiRequestOptions, QueryParams, QueryParamValue } from "@/lib/api/client";
-export { DEFAULT_REQUEST_TIMEOUT_MS, getApiBaseUrl, getSiteUrl, resolveApiUrl } from "@/lib/api/config";
+export {
+  DEFAULT_REQUEST_TIMEOUT_MS,
+  getApiBaseUrl,
+  getSiteUrl,
+  resolveApiUrl,
+  validateApiBaseUrl,
+} from "@/lib/api/config";
+export type { ApiConfigValidation } from "@/lib/api/config";
 export {
   ApiError,
   classifyHttpStatus,

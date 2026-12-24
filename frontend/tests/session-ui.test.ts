@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { QueryClient } from "@tanstack/react-query";
+import { ApiError } from "@/lib/api/errors";
 import { APP_NAV_ITEMS, getRouteBreadcrumb, NAV_GROUP_LABELS } from "@/lib/layout/navigation";
 import { queryKeys } from "@/lib/query/query-keys";
+import {
+  classifySessionBootError,
+  createSingleFlightBoot,
+  resolveSessionBadgeLabel,
+} from "@/lib/session/boot-state";
 import { performSessionReplacement } from "@/lib/session/reset";
 import { CHART_COLORS } from "@/lib/theme/chart-colors";
 import {
@@ -254,4 +260,104 @@ test("Gitlee navigation & design token invariants", () => {
   for (const forbidden of ["#ea580c", "#fb923c", "#f97316", "#d97706", "#2563eb"]) {
     assert.ok(!allTokenValues.includes(forbidden), `Forbidden legacy color found: ${forbidden}`);
   }
+});
+
+test("Graceful session boot handling: configuration, network unavailability, genuine errors, and retry recovery", async (t) => {
+  await t.test("classifies missing/invalid configuration cleanly without hiding setup requirement", () => {
+    const cfgErr = new ApiError({
+      status: null,
+      category: "configuration",
+      message: "Gitlee API base URL is not configured (set NEXT_PUBLIC_API_BASE_URL).",
+      url: "/api/v1/session",
+    });
+    const info = classifySessionBootError(cfgErr);
+    assert.equal(info.status, "unconfigured");
+    assert.equal(info.nonBlockingNotice, true);
+    assert.equal(resolveSessionBadgeLabel(info.status), "API NOT CONFIGURED");
+  });
+
+  await t.test("classifies network failures, timeouts, and 502/503/504 as non-blocking unavailable state", () => {
+    for (const category of ["network", "timeout", "unavailable"] as const) {
+      const info = classifySessionBootError(
+        new ApiError({
+          status: category === "unavailable" ? 503 : null,
+          category,
+          message: "Network error: Failed to fetch",
+          url: "https://api.example.com/api/v1/session",
+        }),
+      );
+      assert.equal(info.status, "unavailable");
+      assert.equal(info.nonBlockingNotice, true);
+      assert.equal(info.title, "Backend services are not connected yet");
+      assert.equal(resolveSessionBadgeLabel(info.status), "BACKEND OFFLINE");
+    }
+  });
+
+  await t.test("preserves genuine authorization, CSRF, rate-limit, and 500 errors distinctly from offline notices", () => {
+    for (const [category, status] of [
+      ["unauthorized", 401],
+      ["forbidden", 403],
+      ["rate_limit", 429],
+      ["server_error", 500],
+    ] as const) {
+      const info = classifySessionBootError(
+        new ApiError({
+          status,
+          category,
+          message: `HTTP ${status} failure`,
+          url: "https://api.example.com/api/v1/session",
+        }),
+      );
+      assert.equal(info.status, "error");
+      assert.equal(info.nonBlockingNotice, false);
+      assert.equal(info.title, "Session initialization error");
+      assert.equal(resolveSessionBadgeLabel(info.status), "SESSION ERROR");
+    }
+  });
+
+  await t.test("single-flight boot deduplicates concurrent calls, fails cleanly on network drop, and recovers on retry", async () => {
+    const originalFetch = globalThis.fetch;
+    const originalBaseUrl = process.env.NEXT_PUBLIC_API_BASE_URL;
+    process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.example.com";
+
+    let callCount = 0;
+    const seenCredentials: Array<RequestCredentials | undefined> = [];
+    const recoveredSession = makeSessionStatus({ masked_id: "sess_live...99aa" });
+
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+      callCount += 1;
+      seenCredentials.push(init?.credentials);
+      if (callCount === 1) {
+        throw new TypeError("Failed to fetch");
+      }
+      return new Response(JSON.stringify(recoveredSession), {
+        status: 201,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+
+    try {
+      const singleFlightBoot = createSingleFlightBoot(initializeOrReuseSession);
+
+      // Concurrent mount calls share a single HTTP request (no request storm / loop)
+      await assert.rejects(
+        () => Promise.all([singleFlightBoot(), singleFlightBoot()]),
+        (err: unknown) => err instanceof ApiError && err.category === "network",
+      );
+      assert.equal(callCount, 1);
+      assert.equal(seenCredentials[0], "include");
+
+      // Subsequent manual retry succeeds normally once backend comes online
+      const recovered = await singleFlightBoot();
+      assert.equal(callCount, 2);
+      assert.equal(recovered.active, true);
+      assert.equal(recovered.masked_id, "sess_live...99aa");
+      assert.equal(seenCredentials[1], "include");
+      assert.equal(resolveSessionBadgeLabel("ready", recovered.masked_id, recovered.active), "sess_live...99aa");
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (originalBaseUrl === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
+      else process.env.NEXT_PUBLIC_API_BASE_URL = originalBaseUrl;
+    }
+  });
 });
