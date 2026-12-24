@@ -23,8 +23,10 @@ def build_async_engine() -> AsyncEngine:
         echo=settings.db_echo,
         pool_size=settings.db_pool_size,
         max_overflow=settings.db_max_overflow,
+        pool_recycle=settings.db_pool_recycle_seconds,
+        pool_timeout=settings.db_pool_timeout_seconds,
         pool_pre_ping=True,
-        connect_args={"timeout": 3},
+        connect_args=settings.async_database_connect_args,
     )
 
 
@@ -55,7 +57,7 @@ async def check_database_health() -> tuple[bool, str | None]:
             async with engine.connect() as connection:
                 await connection.execute(text("SELECT 1"))
 
-        await asyncio.wait_for(_probe(), timeout=3.0)
+        await asyncio.wait_for(_probe(), timeout=5.0)
         return True, None
     except Exception as exc:
         logger.warning("Database health check failed: %s", type(exc).__name__)

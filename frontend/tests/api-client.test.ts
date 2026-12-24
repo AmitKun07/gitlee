@@ -5,6 +5,7 @@ import {
   ApiError,
   formatApiError,
   getApiBaseUrl,
+  getSiteUrl,
   isProviderUnavailableError,
   isRetryableApiError,
   isValidationApiError,
@@ -13,6 +14,8 @@ import {
 
 const originalEnvBase = process.env.NEXT_PUBLIC_API_BASE_URL;
 const originalEnvLegacy = process.env.NEXT_PUBLIC_API_URL;
+const originalEnvSite = process.env.NEXT_PUBLIC_SITE_URL;
+const originalVercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL;
 
 afterEach(() => {
   if (originalEnvBase === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
@@ -20,6 +23,12 @@ afterEach(() => {
 
   if (originalEnvLegacy === undefined) delete process.env.NEXT_PUBLIC_API_URL;
   else process.env.NEXT_PUBLIC_API_URL = originalEnvLegacy;
+
+  if (originalEnvSite === undefined) delete process.env.NEXT_PUBLIC_SITE_URL;
+  else process.env.NEXT_PUBLIC_SITE_URL = originalEnvSite;
+
+  if (originalVercelProd === undefined) delete process.env.VERCEL_PROJECT_PRODUCTION_URL;
+  else process.env.VERCEL_PROJECT_PRODUCTION_URL = originalVercelProd;
 });
 
 describe("API config and URL helpers", () => {
@@ -27,6 +36,15 @@ describe("API config and URL helpers", () => {
     process.env.NEXT_PUBLIC_API_BASE_URL = "https://api.gitlee.dev/";
     process.env.NEXT_PUBLIC_API_URL = "http://legacy.gitlee.dev";
     assert.equal(getApiBaseUrl(), "https://api.gitlee.dev");
+  });
+
+  it("resolves NEXT_PUBLIC_SITE_URL before VERCEL_PROJECT_PRODUCTION_URL", () => {
+    delete process.env.NEXT_PUBLIC_SITE_URL;
+    process.env.VERCEL_PROJECT_PRODUCTION_URL = "app.example.com";
+    assert.equal(getSiteUrl(), "https://app.example.com");
+
+    process.env.NEXT_PUBLIC_SITE_URL = "https://custom.example.com/";
+    assert.equal(getSiteUrl(), "https://custom.example.com");
   });
 
   it("serializes and sorts query parameters cleanly without empty values", () => {

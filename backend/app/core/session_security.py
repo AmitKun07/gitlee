@@ -30,26 +30,32 @@ def set_session_cookie(
     max_age_seconds: int,
 ) -> None:
     """Attach the anonymous browser session HttpOnly cookie."""
-    response.set_cookie(
-        key=settings.gitlee_session_cookie_name,
-        value=raw_token,
-        max_age=max_age_seconds,
-        httponly=True,
-        secure=settings.resolved_session_cookie_secure,
-        samesite=settings.gitlee_session_cookie_samesite,
-        path="/",
-    )
+    cookie_kwargs: dict[str, object] = {
+        "key": settings.gitlee_session_cookie_name,
+        "value": raw_token,
+        "max_age": max_age_seconds,
+        "httponly": True,
+        "secure": settings.resolved_session_cookie_secure,
+        "samesite": settings.gitlee_session_cookie_samesite,
+        "path": "/",
+    }
+    if settings.gitlee_session_cookie_domain:
+        cookie_kwargs["domain"] = settings.gitlee_session_cookie_domain
+    response.set_cookie(**cookie_kwargs)  # type: ignore[arg-type]
 
 
 def clear_session_cookie(response: Response, settings: Settings) -> None:
     """Expire and remove the anonymous browser session cookie."""
-    response.delete_cookie(
-        key=settings.gitlee_session_cookie_name,
-        httponly=True,
-        secure=settings.resolved_session_cookie_secure,
-        samesite=settings.gitlee_session_cookie_samesite,
-        path="/",
-    )
+    delete_kwargs: dict[str, object] = {
+        "key": settings.gitlee_session_cookie_name,
+        "httponly": True,
+        "secure": settings.resolved_session_cookie_secure,
+        "samesite": settings.gitlee_session_cookie_samesite,
+        "path": "/",
+    }
+    if settings.gitlee_session_cookie_domain:
+        delete_kwargs["domain"] = settings.gitlee_session_cookie_domain
+    response.delete_cookie(**delete_kwargs)  # type: ignore[arg-type]
 
 
 def _extract_origin(url_value: str) -> str | None:
@@ -85,6 +91,11 @@ def validate_csrf_origin(request: Request, settings: Settings) -> None:
     host = request.headers.get("host")
     if host:
         scheme = request.url.scheme or "http"
+        if settings.gitlee_trusted_proxy_headers:
+            raw_proto = request.headers.get("x-forwarded-proto") or ""
+            fwd_proto = raw_proto.split(",", 1)[0].strip().lower()
+            if fwd_proto in ("http", "https"):
+                scheme = fwd_proto
         allowed.add(f"{scheme.lower()}://{host.lower()}")
 
     if req_origin is None or req_origin not in allowed:

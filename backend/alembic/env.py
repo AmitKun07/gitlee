@@ -19,8 +19,8 @@ target_metadata = Base.metadata
 
 
 def get_database_url() -> str:
-    """Resolve the async PostgreSQL connection URL from application settings."""
-    return get_settings().async_database_url
+    """Resolve the async PostgreSQL migration URL (prefers direct non-pooled URL)."""
+    return get_settings().alembic_database_url
 
 
 def run_migrations_offline() -> None:
@@ -51,6 +51,7 @@ def do_run_migrations(connection: Connection) -> None:
 
 async def run_async_migrations() -> None:
     """Create an async engine and run migrations inside an async context."""
+    settings = get_settings()
     section = config.get_section(config.config_ini_section, {})
     section["sqlalchemy.url"] = get_database_url()
 
@@ -58,6 +59,7 @@ async def run_async_migrations() -> None:
         section,
         prefix="sqlalchemy.",
         poolclass=pool.NullPool,
+        connect_args=settings.alembic_database_connect_args,
     )
 
     async with connectable.connect() as connection:

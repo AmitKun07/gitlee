@@ -78,7 +78,7 @@ export class ApiClient {
     const baseUrl = this.baseUrlOverride ?? options.baseUrl ?? getApiBaseUrl();
     const url = resolveApiUrl(path, { baseUrl, params: options.params });
 
-    if (!baseUrl && typeof window === "undefined") {
+    if (!baseUrl && (typeof window === "undefined" || process.env.NODE_ENV === "production")) {
       throw new ApiError({
         status: null,
         category: "configuration",

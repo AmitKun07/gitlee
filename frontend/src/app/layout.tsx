@@ -1,14 +1,11 @@
 import type { Metadata, Viewport } from "next";
+import { getSiteUrl } from "@/lib/api/config";
 import { AppProviders } from "@/providers/app-providers";
 import "./globals.css";
 
 function resolveMetadataBase(): URL {
-  const raw =
-    process.env.NEXT_PUBLIC_SITE_URL?.trim() ||
-    process.env.NEXT_PUBLIC_API_BASE_URL?.trim() ||
-    "http://localhost:3000";
   try {
-    return new URL(raw);
+    return new URL(getSiteUrl());
   } catch {
     return new URL("http://localhost:3000");
   }

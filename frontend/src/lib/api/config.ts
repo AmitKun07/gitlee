@@ -13,6 +13,32 @@ export function getApiBaseUrl(): string {
   return configured.replace(/\/+$/, "");
 }
 
+/**
+ * Resolve the public frontend origin used for metadataBase, canonical links,
+ * and sitemap generation without falling back to the backend API host or localhost
+ * when deployed on Vercel or production environments.
+ */
+export function getSiteUrl(): string {
+  const explicit = process.env.NEXT_PUBLIC_SITE_URL?.trim();
+  if (explicit) {
+    return explicit.replace(/\/+$/, "");
+  }
+
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (vercelProd) {
+    const clean = vercelProd.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    return `https://${clean}`;
+  }
+
+  const vercelPreview = process.env.VERCEL_URL?.trim();
+  if (vercelPreview) {
+    const clean = vercelPreview.replace(/^https?:\/\//i, "").replace(/\/+$/, "");
+    return `https://${clean}`;
+  }
+
+  return "http://localhost:3000";
+}
+
 export function resolveApiUrl(
   path: string,
   options?: { baseUrl?: string; params?: Record<string, string | number | boolean | null | undefined> },

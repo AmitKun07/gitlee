@@ -48,7 +48,7 @@ def _build_task_session_factory() -> tuple[Any, async_sessionmaker[AsyncSession]
     engine = create_async_engine(
         settings.async_database_url,
         poolclass=NullPool,
-        connect_args={"timeout": 5},
+        connect_args=settings.async_database_connect_args,
     )
     session_factory = async_sessionmaker(
         bind=engine,
