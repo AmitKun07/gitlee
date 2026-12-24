@@ -1,0 +1,64 @@
+name: Gitlee Scheduled Maintenance
+
+on:
+  schedule:
+    # Run hourly session cleanup & periodic analytics warm-up
+    - cron: "15 * * * *"
+  workflow_dispatch:
+    inputs:
+      refresh_analytics:
+        description: "Also rebuild daily activity and warm analytics caches"
+        required: true
+        default: true
+        type: boolean
+
+concurrency:
+  group: gitlee-scheduled-maintenance
+  cancel-in-progress: false
+
+jobs:
+  maintenance:
+    name: Session Cleanup & Periodic Analytics Refresh
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Run expired session cleanup and analytics refresh
+        env:
+          API_BASE_URL: ${{ secrets.GITLEE_MAINTENANCE_API_URL }}
+          MAINTENANCE_TOKEN: ${{ secrets.GITLEE_MAINTENANCE_TOKEN }}
+          RUN_ANALYTICS: ${{ github.event.inputs.refresh_analytics || 'true' }}
+        run: |
+          if [ -z "$API_BASE_URL" ] || [ -z "$MAINTENANCE_TOKEN" ]; then
+            echo "Skipping maintenance: GITLEE_MAINTENANCE_API_URL or GITLEE_MAINTENANCE_TOKEN secret not configured."
+            exit 0
+          fi
+
+          BASE="${API_BASE_URL%/}"
+
+          call_with_retry() {
+            local endpoint="$1"
+            local status_code="000"
+            for attempt in 1 2 3; do
+              status_code=$(curl -sS -o out.json -w "%{http_code}" \
+                -X POST \
+                --max-time 45 \
+                -H "X-Gitlee-Maintenance-Token: ${MAINTENANCE_TOKEN}" \
+                -H "Accept: application/json" \
+                "${BASE}${endpoint}" || echo "000")
+              echo "${endpoint} attempt ${attempt}: HTTP ${status_code}"
+              if [ "$status_code" -ge 200 ] && [ "$status_code" -lt 300 ]; then
+                cat out.json
+                echo ""
+                return 0
+              fi
+              sleep $((attempt * 5))
+            done
+            return 1
+          }
+
+          call_with_retry "/api/v1/internal/maintenance/cleanup-sessions"
+
+          HOUR_UTC=$(date -u +%H)
+          if [ "$RUN_ANALYTICS" = "true" ] && ( [ "$((10#$HOUR_UTC % 6))" -eq 0 ] || [ "${{ github.event_name }}" = "workflow_dispatch" ] ); then
+            call_with_retry "/api/v1/internal/maintenance/refresh-analytics?limit=20"
+          fi

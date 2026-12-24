@@ -1,32 +1,68 @@
+# Production Compose overlay for Oracle Cloud VM.Standard.E2.1.Micro (1 GB RAM)
+# Uses external Neon PostgreSQL, external Upstash Redis, and Vercel Frontend.
+# Start API + 1 Celery worker (set COMPOSE_PROFILES=worker in .env):
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file /opt/gitlee/.env up -d
+
 services:
+  postgres:
+    profiles: ["local-only"]
+
+  redis:
+    profiles: ["local-only"]
+
+  frontend:
+    profiles: ["local-only"]
+
   migrate:
+    image: ${GITLEE_BACKEND_IMAGE:-gitlee-backend:latest}
+    depends_on: !override {}
     environment:
       ENVIRONMENT: production
+      POSTGRES_HOST: ${POSTGRES_HOST:-localhost}
+    mem_limit: 256m
 
   backend:
+    image: ${GITLEE_BACKEND_IMAGE:-gitlee-backend:latest}
     restart: always
+    depends_on: !override {}
     environment:
       ENVIRONMENT: production
       DEBUG: "false"
       LOG_FORMAT: json
+      UVICORN_WORKERS: ${UVICORN_WORKERS:-1}
+      DB_POOL_SIZE: ${DB_POOL_SIZE:-3}
+      DB_MAX_OVERFLOW: ${DB_MAX_OVERFLOW:-2}
+      GITLEE_REDIS_SINGLE_DB: ${GITLEE_REDIS_SINGLE_DB:-true}
+      GITLEE_CELERY_BEAT_ENABLED: ${GITLEE_CELERY_BEAT_ENABLED:-false}
       GITLEE_SESSION_COOKIE_SECURE: "true"
       GITLEE_TRUSTED_PROXY_HEADERS: "true"
     ports: !override
       - "127.0.0.1:${BACKEND_PORT:-8000}:8000"
+    mem_limit: 320m
+    memswap_limit: 640m
 
   worker:
+    image: ${GITLEE_BACKEND_IMAGE:-gitlee-backend:latest}
+    profiles: ["worker"]
     restart: always
+    depends_on: !override {}
     environment:
       ENVIRONMENT: production
       LOG_FORMAT: json
+      GITLEE_REDIS_SINGLE_DB: ${GITLEE_REDIS_SINGLE_DB:-true}
+      GITLEE_CELERY_WORKER_CONCURRENCY: ${GITLEE_CELERY_WORKER_CONCURRENCY:-1}
+      GITLEE_CELERY_BEAT_ENABLED: ${GITLEE_CELERY_BEAT_ENABLED:-false}
+    mem_limit: 256m
+    memswap_limit: 512m
 
   beat:
+    image: ${GITLEE_BACKEND_IMAGE:-gitlee-backend:latest}
+    profiles: ["beat"]
     restart: always
+    depends_on: !override {}
     environment:
       ENVIRONMENT: production
       LOG_FORMAT: json
-
-  frontend:
-    restart: always
-    ports: !override
-      - "127.0.0.1:${FRONTEND_PORT:-3000}:3000"
+      GITLEE_REDIS_SINGLE_DB: ${GITLEE_REDIS_SINGLE_DB:-true}
+      GITLEE_CELERY_BEAT_ENABLED: ${GITLEE_CELERY_BEAT_ENABLED:-true}
+    mem_limit: 128m

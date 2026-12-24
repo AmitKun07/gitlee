@@ -1,0 +1,22 @@
+[Unit]
+Description=Gitlee Production Stack (Docker Compose - FastAPI & Optional Celery Worker)
+Documentation=https://github.com/OWNER/gitlee/blob/main/docs/oracle-deployment.md
+Requires=docker.service
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+WorkingDirectory=/opt/gitlee
+EnvironmentFile=/opt/gitlee/.env
+TimeoutStartSec=180
+TimeoutStopSec=45
+
+# Bring up FastAPI backend (and worker when COMPOSE_PROFILES=worker is set in /opt/gitlee/.env)
+ExecStart=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file /opt/gitlee/.env up -d --remove-orphans
+ExecStop=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file /opt/gitlee/.env down --timeout 30
+ExecReload=/usr/bin/docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file /opt/gitlee/.env up -d --remove-orphans
+
+[Install]
+WantedBy=multi-user.target

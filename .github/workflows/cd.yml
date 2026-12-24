@@ -1,4 +1,4 @@
-name: Gitlee CD (Release Images & Controlled Deploy)
+name: Gitlee CD (Backend Image & Deployment Plan)
 
 on:
   push:
@@ -15,17 +15,21 @@ on:
           - staging
           - production
       push_images:
-        description: "Push immutable Git SHA images to GHCR"
+        description: "Push immutable Git SHA backend image to GHCR"
         required: true
         default: true
         type: boolean
+
+concurrency:
+  group: gitlee-cd-${{ github.ref }}
+  cancel-in-progress: false
 
 env:
   REGISTRY: ghcr.io
 
 jobs:
-  build-and-publish:
-    name: Build & Tag Immutable Images
+  build-and-publish-backend:
+    name: Build & Publish Immutable Backend Image (Oracle VM)
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -45,42 +49,35 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and optionally push backend image
+      - name: Build and push gitlee-backend image
         uses: docker/build-push-action@v6
         with:
           context: ./backend
           push: ${{ github.event_name != 'pull_request' && github.event.inputs.push_images != 'false' }}
           tags: |
             ${{ env.REGISTRY }}/${{ github.repository_owner }}/gitlee-backend:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ github.repository_owner }}/gitlee-backend:${{ github.ref_name }}
-
-      - name: Build and optionally push frontend image
-        uses: docker/build-push-action@v6
-        with:
-          context: ./frontend
-          push: ${{ github.event_name != 'pull_request' && github.event.inputs.push_images != 'false' }}
-          build-args: |
-            NEXT_PUBLIC_API_BASE_URL=${{ vars.GITLEE_PUBLIC_API_URL || 'http://localhost:8000' }}
-            NEXT_PUBLIC_API_URL=${{ vars.GITLEE_PUBLIC_API_URL || 'http://localhost:8000' }}
-          tags: |
-            ${{ env.REGISTRY }}/${{ github.repository_owner }}/gitlee-frontend:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ github.repository_owner }}/gitlee-frontend:${{ github.ref_name }}
+            ${{ env.REGISTRY }}/${{ github.repository_owner }}/gitlee-backend:latest
 
   controlled-deploy-plan:
-    name: Controlled Migration & Rollout Sequence
-    needs: build-and-publish
+    name: Controlled Oracle & Vercel Rollout Specification
+    needs: build-and-publish-backend
     runs-on: ubuntu-latest
     environment: ${{ github.event.inputs.deploy_environment || 'staging' }}
     steps:
       - uses: actions/checkout@v4
-      - name: Validate production Compose manifest
-        run: docker compose -f docker-compose.yml -f docker-compose.prod.yml config -q
-      - name: Verify deployment sequence specification
+      - name: Validate Oracle production Compose manifest
         run: |
-          echo "Target SHA: ${{ needs.build-and-publish.outputs.image_tag }}"
-          echo "Sequence:"
-          echo "1. Verify postgres/redis healthy"
-          echo "2. Take pre-migration pg_dump backup"
-          echo "3. Run controlled one-shot migration: docker compose -f docker-compose.yml -f docker-compose.prod.yml run --rm migrate"
-          echo "4. Deploy backend, worker, beat, and frontend cleanly without dropping previous DB data"
-          echo "5. Probe GET /health/ready and GET /api/v1/health before shifting traffic"
+          cp .env.production.example .env.ci.tmp
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.ci.tmp config -q
+          rm -f .env.ci.tmp
+      - name: Print manual/Systemd Oracle rollout instructions
+        run: |
+          echo "Target immutable backend image: ${REGISTRY}/${GITHUB_REPOSITORY_OWNER}/gitlee-backend:${{ needs.build-and-publish-backend.outputs.image_tag }}"
+          echo "Frontend deploys automatically via Vercel Git integration (Root Directory: frontend)."
+          echo "On Oracle VM (/opt/gitlee):"
+          echo "  1. Backup Neon DB before migrations: pg_dump \"\$DIRECT_DATABASE_URL\" -Fc > pre-deploy.dump"
+          echo "  2. Update GITLEE_BACKEND_IMAGE in /opt/gitlee/.env"
+          echo "  3. docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file /opt/gitlee/.env pull backend"
+          echo "  4. docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file /opt/gitlee/.env run --rm migrate"
+          echo "  5. sudo systemctl reload gitlee"
+          echo "  6. Verify https://api.example.com/health/ready"

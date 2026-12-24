@@ -1,0 +1,65 @@
+name: Gitlee Scheduled Provider Sync
+
+on:
+  schedule:
+    # Run every 6 hours (coordinated with GITLEE_CELERY_BEAT_ENABLED=false in prod)
+    - cron: "0 */6 * * *"
+  workflow_dispatch:
+    inputs:
+      provider:
+        description: "Provider to enqueue"
+        required: true
+        default: "all"
+        type: choice
+        options:
+          - all
+          - github
+          - leetcode
+      limit:
+        description: "Maximum active developer profiles per batch"
+        required: true
+        default: "20"
+        type: string
+
+concurrency:
+  group: gitlee-scheduled-sync
+  cancel-in-progress: false
+
+jobs:
+  trigger-provider-sync:
+    name: Enqueue Tracked GitHub & LeetCode Syncs
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Trigger authenticated backend sync maintenance endpoint
+        env:
+          API_BASE_URL: ${{ secrets.GITLEE_MAINTENANCE_API_URL }}
+          MAINTENANCE_TOKEN: ${{ secrets.GITLEE_MAINTENANCE_TOKEN }}
+          PROVIDER: ${{ github.event.inputs.provider || 'all' }}
+          LIMIT: ${{ github.event.inputs.limit || '20' }}
+        run: |
+          if [ -z "$API_BASE_URL" ] || [ -z "$MAINTENANCE_TOKEN" ]; then
+            echo "Skipping scheduled sync: GITLEE_MAINTENANCE_API_URL or GITLEE_MAINTENANCE_TOKEN secret not configured."
+            exit 0
+          fi
+
+          BASE="${API_BASE_URL%/}"
+          URL="${BASE}/api/v1/internal/maintenance/sync-tracked?provider=${PROVIDER}&limit=${LIMIT}"
+
+          for attempt in 1 2 3; do
+            HTTP_STATUS=$(curl -sS -o response.json -w "%{http_code}" \
+              -X POST \
+              --max-time 30 \
+              -H "X-Gitlee-Maintenance-Token: ${MAINTENANCE_TOKEN}" \
+              -H "Accept: application/json" \
+              "$URL" || echo "000")
+            echo "Attempt ${attempt}: HTTP ${HTTP_STATUS}"
+            if [ "$HTTP_STATUS" -ge 200 ] && [ "$HTTP_STATUS" -lt 300 ]; then
+              cat response.json
+              exit 0
+            fi
+            sleep $((attempt * 5))
+          done
+
+          echo "Scheduled sync trigger failed after retries (last HTTP ${HTTP_STATUS})."
+          exit 1
