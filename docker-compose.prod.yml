@@ -17,7 +17,9 @@ services:
     image: ${GITLEE_BACKEND_IMAGE:-gitlee-backend:latest}
     depends_on: !override {}
     environment:
+      GITLEE_ENV: production
       ENVIRONMENT: production
+      GITLEE_ALLOW_PRODUCTION_MIGRATION: ${GITLEE_ALLOW_PRODUCTION_MIGRATION:-true}
       POSTGRES_HOST: ${POSTGRES_HOST:-localhost}
     mem_limit: 256m
 
@@ -26,6 +28,7 @@ services:
     restart: always
     depends_on: !override {}
     environment:
+      GITLEE_ENV: production
       ENVIRONMENT: production
       DEBUG: "false"
       LOG_FORMAT: json

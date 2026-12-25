@@ -121,14 +121,19 @@ def test_ssrf_and_url_validation_blocks_metadata_private_and_unsafe_schemes() ->
 
 
 def test_production_settings_reject_insecure_cors_or_cookie_configs() -> None:
+    prod_urls = {
+        "database_url": "postgresql://u:p@ep-test-123.us-east-1.aws.neon.tech/gitlee?sslmode=require",
+        "redis_url": "rediss://default:tok@test-123.upstash.io:6379/0",
+    }
     with pytest.raises(ValidationError):
-        Settings(environment="production", cors_origins=["*"])
+        Settings(environment="production", cors_origins=["*"], **prod_urls)
 
     with pytest.raises(ValidationError):
         Settings(
             environment="production",
             gitlee_session_cookie_samesite="none",
             gitlee_session_cookie_secure=False,
+            **prod_urls,
         )
 
     with pytest.raises(ValidationError):

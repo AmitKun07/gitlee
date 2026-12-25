@@ -1,10 +1,136 @@
+import json
+import os
 import ssl
+from dataclasses import dataclass
 from functools import lru_cache
-from typing import Any, Literal
+from pathlib import Path
+from typing import Annotated, Any, Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
 from pydantic import Field, SecretStr, computed_field, field_validator, model_validator
-from pydantic_settings import BaseSettings, SettingsConfigDict
+from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
+
+BACKEND_DIR = Path(__file__).resolve().parents[2]
+REPO_ROOT = BACKEND_DIR.parent
+
+EnvironmentMode = Literal["development", "production", "test"]
+ALLOWED_ENV_MODES: tuple[EnvironmentMode, ...] = ("development", "production", "test")
+
+_ENV_FILENAME_MAP: dict[EnvironmentMode, str] = {
+    "development": ".env",
+    "production": ".env.production",
+    "test": ".env.test",
+}
+
+_LOCALHOST_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+
+
+@dataclass(frozen=True, slots=True)
+class EnvironmentSelection:
+    """Resolved runtime mode and single dotenv file path before Settings instantiation."""
+
+    mode: EnvironmentMode
+    env_file: Path | None
+    explicit_file: bool
+    source_label: str
+
+
+def _parse_gitlee_env(raw_mode: str | None) -> EnvironmentMode:
+    if raw_mode is None or not raw_mode.strip():
+        return "development"
+    cleaned = raw_mode.strip().lower()
+    if cleaned not in ALLOWED_ENV_MODES:
+        allowed = ", ".join(ALLOWED_ENV_MODES)
+        raise ValueError(f"Unsupported GITLEE_ENV '{raw_mode}'. Expected one of: {allowed}.")
+    return cleaned  # type: ignore[return-value]
+
+
+def _resolve_explicit_env_file(raw_path: str) -> Path:
+    candidate = Path(raw_path.strip())
+    if not candidate.is_absolute():
+        backend_rel = BACKEND_DIR / candidate
+        candidate = backend_rel if backend_rel.is_file() else (REPO_ROOT / candidate)
+    if not candidate.is_file():
+        raise FileNotFoundError(
+            f"Explicit environment file specified by GITLEE_ENV_FILE does not exist: {raw_path}"
+        )
+    return candidate
+
+
+def resolve_environment_selection(
+    *,
+    gitlee_env: str | None = None,
+    gitlee_env_file: str | None = None,
+    backend_dir: Path | None = None,
+    repo_root: Path | None = None,
+) -> EnvironmentSelection:
+    """Select the single active dotenv file strictly according to GITLEE_ENV / GITLEE_ENV_FILE."""
+    mode = _parse_gitlee_env(
+        gitlee_env if gitlee_env is not None else os.environ.get("GITLEE_ENV")
+    )
+    explicit_raw = (
+        gitlee_env_file if gitlee_env_file is not None else os.environ.get("GITLEE_ENV_FILE")
+    )
+    resolved_backend = backend_dir or BACKEND_DIR
+    resolved_root = repo_root or resolved_backend.parent
+
+    if explicit_raw is not None and explicit_raw.strip():
+        path = _resolve_explicit_env_file(explicit_raw)
+        return EnvironmentSelection(
+            mode=mode,
+            env_file=path,
+            explicit_file=True,
+            source_label=str(path),
+        )
+
+    filename = _ENV_FILENAME_MAP[mode]
+    candidates = [resolved_backend / filename, resolved_root / filename]
+    selected = next((candidate for candidate in candidates if candidate.is_file()), None)
+
+    if selected is None:
+        if mode == "production":
+            has_os_prod_urls = bool(
+                (os.environ.get("DATABASE_URL") or "").strip()
+                and (os.environ.get("REDIS_URL") or "").strip()
+            )
+            if not has_os_prod_urls:
+                expected_list = " or ".join(str(p) for p in candidates)
+                raise FileNotFoundError(
+                    f"GITLEE_ENV=production requires an environment file ({expected_list}) "
+                    "or explicit DATABASE_URL + REDIS_URL OS environment variables."
+                )
+        return EnvironmentSelection(
+            mode=mode,
+            env_file=None,
+            explicit_file=False,
+            source_label="OS environment only (no dotenv file loaded)",
+        )
+
+    return EnvironmentSelection(
+        mode=mode,
+        env_file=selected,
+        explicit_file=False,
+        source_label=str(selected),
+    )
+
+
+def _is_localhost_hostname(hostname: str | None) -> bool:
+    if not hostname:
+        return True
+    low = hostname.strip().lower()
+    return low in _LOCALHOST_HOSTS or low.endswith(".localhost")
+
+
+def _is_managed_cloud_url(raw_url: str | None) -> tuple[bool, str | None]:
+    if not raw_url:
+        return False, None
+    parsed = urlparse(raw_url.strip())
+    host = (parsed.hostname or "").lower()
+    if host.endswith(".neon.tech") or host == "neon.tech":
+        return True, "neon"
+    if host.endswith(".upstash.io") or host == "upstash.io":
+        return True, "upstash"
+    return False, None
 
 
 def normalize_asyncpg_database_url(raw_url: str) -> tuple[str, dict[str, Any]]:
@@ -69,25 +195,127 @@ def _is_upstash_redis_url(redis_url: str) -> bool:
     return hostname == "upstash.io" or hostname.endswith(".upstash.io")
 
 
+def normalize_redis_url(raw_url: str) -> str:
+    """Ensure managed Upstash Redis URLs always use TLS (rediss://)."""
+    cleaned = raw_url.strip()
+    parsed = urlparse(cleaned)
+    hostname = (parsed.hostname or "").lower()
+    if (
+        (hostname == "upstash.io" or hostname.endswith(".upstash.io"))
+        and parsed.scheme.lower() == "redis"
+    ):
+        cleaned = urlunparse(parsed._replace(scheme="rediss"))
+    return cleaned
+
+
+_TEMPLATE_HOST_MARKERS: tuple[str, ...] = (
+    "ep-example-",
+    ".region.aws.neon.tech",
+    "subdomain.upstash.io",
+    "neon_pooler_host",
+    "neon_direct_host",
+    "upstash_host",
+)
+
+
+def _has_template_placeholder_host(raw_url: str | None) -> str | None:
+    if not raw_url:
+        return None
+    host = (urlparse(raw_url.strip()).hostname or "").lower()
+    for marker in _TEMPLATE_HOST_MARKERS:
+        if marker in host:
+            return host
+    return None
+
+
+def normalize_cors_origin(origin: str) -> str:
+    """Normalize an allowed CORS origin to exact browser Origin format (no trailing slash)."""
+    cleaned = origin.strip().strip("\"'").rstrip("/")
+    if not cleaned or cleaned == "*":
+        return cleaned
+    parsed = urlparse(cleaned)
+    if parsed.scheme in ("http", "https") and parsed.netloc:
+        return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+    return cleaned
+
+
+def parse_cors_origins(value: object) -> list[str]:
+    """Parse JSON list or comma-separated CORS origins and deduplicate cleanly."""
+    raw_items: list[str] = []
+    if value is None:
+        return []
+    if isinstance(value, str):
+        text = value.strip()
+        if not text:
+            return []
+        if text.startswith("["):
+            try:
+                decoded = json.loads(text)
+            except json.JSONDecodeError:
+                decoded = [part for part in text.split(",")]
+            if isinstance(decoded, list):
+                raw_items = [str(item) for item in decoded]
+            else:
+                raw_items = [str(decoded)]
+        else:
+            raw_items = [part for part in text.split(",")]
+    elif isinstance(value, (list, tuple, set)):
+        raw_items = [str(item) for item in value]
+    else:
+        raw_items = [str(value)]
+
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        norm = normalize_cors_origin(item)
+        if norm and norm not in seen:
+            seen.add(norm)
+            normalized.append(norm)
+    return normalized
+
+
 class Settings(BaseSettings):
-    """Application configuration loaded from environment variables."""
+    """Application configuration loaded cleanly for development, production, or test."""
 
     model_config = SettingsConfigDict(
-        env_file=(".env", "../.env"),
+        env_file=None,
         env_file_encoding="utf-8",
         extra="ignore",
         case_sensitive=False,
     )
 
+    def __init__(self, **values: Any) -> None:
+        if "_env_file" in values:
+            raw_gitlee_env = values.get("gitlee_env") or os.environ.get("GITLEE_ENV")
+            mode = _parse_gitlee_env(raw_gitlee_env)
+            explicit_file = values["_env_file"]
+            selection = EnvironmentSelection(
+                mode=mode,
+                env_file=Path(explicit_file) if explicit_file else None,
+                explicit_file=bool(explicit_file),
+                source_label=str(explicit_file) if explicit_file else "explicit _env_file=None",
+            )
+            values.setdefault("gitlee_env", mode)
+            super().__init__(**values)
+        else:
+            selection = resolve_environment_selection(
+                gitlee_env=values.get("gitlee_env"),
+                gitlee_env_file=os.environ.get("GITLEE_ENV_FILE"),
+            )
+            values.setdefault("gitlee_env", selection.mode)
+            super().__init__(_env_file=selection.env_file, **values)
+        self._env_selection = selection
+
     app_name: str = "Gitlee API"
     app_version: str = "1.0.0"
+    gitlee_env: EnvironmentMode = "development"
     environment: Literal["development", "test", "staging", "production"] = "development"
     debug: bool = False
     log_level: str = "INFO"
     log_format: Literal["auto", "console", "json"] = "auto"
 
     api_v1_prefix: str = "/api/v1"
-    cors_origins: list[str] = Field(
+    cors_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
     gitlee_trusted_proxy_headers: bool = False
@@ -102,6 +330,7 @@ class Settings(BaseSettings):
     gitlee_sync_rate_limit_per_minute: int = 12
     gitlee_session_create_rate_limit_per_minute: int = 30
     gitlee_maintenance_token: SecretStr | None = None
+    gitlee_allow_production_migration: bool = False
 
     # PostgreSQL (local POSTGRES_* fallback + managed DATABASE_URL / DIRECT_DATABASE_URL)
     postgres_host: str = "localhost"
@@ -162,6 +391,18 @@ class Settings(BaseSettings):
     gitlee_session_max_profiles: int = 10
     gitlee_session_max_provider_links: int = 20
 
+    @property
+    def selected_env_file(self) -> Path | None:
+        """Return the dotenv file path used to construct this Settings instance, if any."""
+        sel = getattr(self, "_env_selection", None)
+        return sel.env_file if sel is not None else None
+
+    @property
+    def selected_env_source(self) -> str:
+        """Human-readable label describing which dotenv file or OS source populated Settings."""
+        sel = getattr(self, "_env_selection", None)
+        return sel.source_label if sel is not None else "OS environment"
+
     @computed_field
     @property
     def resolved_session_cookie_secure(self) -> bool:
@@ -169,6 +410,13 @@ class Settings(BaseSettings):
         if self.gitlee_session_cookie_secure is not None:
             return self.gitlee_session_cookie_secure
         return self.environment == "production"
+
+    @field_validator("gitlee_env", mode="before")
+    @classmethod
+    def _validate_gitlee_env_mode(cls, value: object) -> EnvironmentMode:
+        if value is None:
+            return "development"
+        return _parse_gitlee_env(str(value))
 
     @field_validator(
         "database_url",
@@ -188,6 +436,18 @@ class Settings(BaseSettings):
             return None
         return value
 
+    @field_validator("redis_url", mode="before")
+    @classmethod
+    def _normalize_upstash_redis_tls(cls, value: object) -> object:
+        if isinstance(value, str) and value.strip():
+            return normalize_redis_url(value)
+        return value
+
+    @field_validator("cors_origins", mode="before")
+    @classmethod
+    def _normalize_cors_origins_list(cls, value: object) -> list[str]:
+        return parse_cors_origins(value)
+
     @field_validator("gitlee_celery_worker_concurrency", "uvicorn_workers")
     @classmethod
     def _validate_positive_worker_count(cls, value: int) -> int:
@@ -197,6 +457,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def _validate_security_invariants(self) -> "Settings":
+        # Align environment with GITLEE_ENV when ENVIRONMENT wasn't explicitly specified
+        if "environment" not in self.model_fields_set and self.gitlee_env != self.environment:
+            self.environment = self.gitlee_env
+
         if self.gitlee_session_ttl_hours > self.gitlee_session_max_lifetime_days * 24:
             raise ValueError(
                 "gitlee_session_ttl_hours must not exceed gitlee_session_max_lifetime_days * 24"
@@ -206,11 +470,62 @@ class Settings(BaseSettings):
             and not self.resolved_session_cookie_secure
         ):
             raise ValueError("SameSite=none session cookies require Secure=true")
-        if self.environment == "production":
+
+        is_prod = self.gitlee_env == "production" or self.environment == "production"
+        if is_prod:
             if any(origin.strip() == "*" for origin in self.cors_origins):
                 raise ValueError("Wildcard CORS origins ('*') are forbidden in production")
             if self.debug:
                 raise ValueError("DEBUG=true is forbidden in production")
+            if not self.database_url:
+                raise ValueError(
+                    "Production mode requires DATABASE_URL "
+                    "(localhost PostgreSQL fallback is forbidden)."
+                )
+            db_host = urlparse(self.async_database_url).hostname
+            if _is_localhost_hostname(db_host):
+                raise ValueError(
+                    "Production DATABASE_URL must target managed PostgreSQL, never localhost."
+                )
+            if bad_db := _has_template_placeholder_host(self.async_database_url):
+                raise ValueError(
+                    f"Production DATABASE_URL still uses placeholder host '{bad_db}'. "
+                    "Replace it with your real Neon endpoint and clear stale OS env vars."
+                )
+            if bad_direct := _has_template_placeholder_host(self.alembic_database_url):
+                raise ValueError(
+                    f"Production DIRECT_DATABASE_URL still uses placeholder host '{bad_direct}'. "
+                    "Replace it with your real Neon endpoint and clear stale OS env vars."
+                )
+            if "redis_url" not in self.model_fields_set and not os.environ.get("REDIS_URL"):
+                raise ValueError(
+                    "Production mode requires REDIS_URL (localhost Redis fallback is forbidden)."
+                )
+            redis_host = urlparse(self.redis_url.strip()).hostname
+            if _is_localhost_hostname(redis_host):
+                raise ValueError(
+                    "Production REDIS_URL must target managed Redis (e.g. Upstash), "
+                    "never localhost."
+                )
+            if bad_redis := _has_template_placeholder_host(self.redis_url):
+                raise ValueError(
+                    f"Production REDIS_URL still uses placeholder host '{bad_redis}'. "
+                    "Replace it with your real Upstash endpoint and clear stale OS env vars."
+                )
+
+        if self.gitlee_env == "test" or self.environment == "test":
+            for label, raw_url in (
+                ("DATABASE_URL", self.database_url),
+                ("DIRECT_DATABASE_URL", self.direct_database_url),
+                ("REDIS_URL", self.redis_url),
+            ):
+                is_cloud, provider = _is_managed_cloud_url(raw_url)
+                if is_cloud:
+                    raise ValueError(
+                        f"Test mode must never connect {label} "
+                        f"to managed {provider} infrastructure."
+                    )
+
         return self
 
     def _raw_primary_database_url(self) -> str:

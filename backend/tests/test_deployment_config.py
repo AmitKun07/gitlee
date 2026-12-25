@@ -55,6 +55,11 @@ def test_session_cookie_domain_and_trusted_proxy_csrf_origin() -> None:
     settings = Settings(
         _env_file=None,
         environment="production",
+        database_url=(
+            "postgresql://user:pass@ep-cool-123-pooler.ap-south-1.aws.neon.tech/"
+            "gitlee?sslmode=require"
+        ),
+        redis_url="rediss://default:tok123@fun-crab-12345.upstash.io:6379/0",
         cors_origins=["https://app.example.com"],
         gitlee_session_cookie_domain=".example.com",
         gitlee_trusted_proxy_headers=True,
