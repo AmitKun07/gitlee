@@ -7,6 +7,17 @@ export interface ApiConfigValidation {
   message: string | null;
 }
 
+const SHARED_HOSTING_SUFFIXES = [
+  "vercel.app",
+  "trycloudflare.com",
+  "netlify.app",
+  "onrender.com",
+  "herokuapp.com",
+  "github.io",
+  "pages.dev",
+  "fly.dev",
+] as const;
+
 /**
  * Resolve the backend base URL from public Next.js environment variables.
  * Prefers NEXT_PUBLIC_API_BASE_URL and falls back to NEXT_PUBLIC_API_URL for
@@ -18,6 +29,73 @@ export function getApiBaseUrl(): string {
     process.env.NEXT_PUBLIC_API_URL?.trim() ||
     "";
   return configured.replace(/\/+$/, "");
+}
+
+/**
+ * Determine whether two hostnames share a non-public-suffix registrable site
+ * (so SameSite=Lax HttpOnly cookies can be stored and sent directly between them).
+ */
+export function areHostnamesSameSite(hostA: string, hostB: string): boolean {
+  const a = hostA.trim().toLowerCase().split(":")[0] ?? "";
+  const b = hostB.trim().toLowerCase().split(":")[0] ?? "";
+  if (!a || !b) return false;
+  if (a === b) return true;
+  if ((a === "localhost" || a === "127.0.0.1") && (b === "localhost" || b === "127.0.0.1")) {
+    return true;
+  }
+  for (const suffix of SHARED_HOSTING_SUFFIXES) {
+    const dotSuffix = `.${suffix}`;
+    if (a === suffix || a.endsWith(dotSuffix) || b === suffix || b.endsWith(dotSuffix)) {
+      return false;
+    }
+  }
+  const partsA = a.split(".").filter(Boolean);
+  const partsB = b.split(".").filter(Boolean);
+  if (partsA.length >= 2 && partsB.length >= 2) {
+    return (
+      partsA[partsA.length - 1] === partsB[partsB.length - 1] &&
+      partsA[partsA.length - 2] === partsB[partsB.length - 2]
+    );
+  }
+  return false;
+}
+
+/**
+ * Decide whether browser requests should route same-origin through /api/v1/* on
+ * Next.js instead of calling a cross-site origin directly (where browsers drop
+ * SameSite=Lax HttpOnly cookies and backend CSRF blocks cross-site mutations).
+ */
+export function shouldUseSameOriginProxy(
+  configuredBaseUrl: string,
+  browserHostname?: string | null,
+  explicitFlag: string | undefined = process.env.NEXT_PUBLIC_USE_API_PROXY,
+): boolean {
+  const flag = explicitFlag?.trim().toLowerCase();
+  if (flag === "true") return true;
+  if (flag === "false") return false;
+  if (!browserHostname) return false;
+
+  const validation = validateApiBaseUrl(configuredBaseUrl);
+  if (!validation.valid) return false;
+
+  try {
+    const targetHost = new URL(validation.baseUrl).hostname;
+    return !areHostnamesSameSite(browserHostname, targetHost);
+  } catch {
+    return false;
+  }
+}
+
+export function getEffectiveBrowserBaseUrl(rawOverride?: string): string {
+  const configured = (rawOverride !== undefined ? rawOverride : getApiBaseUrl()).replace(/\/+$/, "");
+  if (
+    rawOverride === undefined &&
+    typeof window !== "undefined" &&
+    shouldUseSameOriginProxy(configured, window.location.hostname)
+  ) {
+    return "";
+  }
+  return configured;
 }
 
 /**
@@ -95,7 +173,7 @@ export function resolveApiUrl(
   options?: { baseUrl?: string; params?: Record<string, string | number | boolean | null | undefined> },
 ): string {
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  const resolvedBase = (options?.baseUrl ?? getApiBaseUrl()).replace(/\/+$/, "");
+  const resolvedBase = getEffectiveBrowserBaseUrl(options?.baseUrl);
 
   const searchParams = new URLSearchParams();
   if (options?.params) {

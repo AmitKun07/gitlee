@@ -105,9 +105,11 @@ export function DashboardEmptyState({
           onSubmit={handleLoadExisting}
           style={{ display: "grid", gap: 12, marginTop: 14 }}
         >
-          <label>
+          <label htmlFor="load-profile-slug">
             <span>Developer slug</span>
             <input
+              id="load-profile-slug"
+              name="lookupSlug"
               value={lookupSlug}
               onChange={(e) => setLookupSlug(e.target.value)}
               placeholder="e.g. amit"
@@ -139,9 +141,11 @@ export function DashboardEmptyState({
           onSubmit={handleCreateAndLink}
           style={{ display: "grid", gap: 10, marginTop: 14 }}
         >
-          <label>
+          <label htmlFor="create-profile-display-name">
             <span>Display name *</span>
             <input
+              id="create-profile-display-name"
+              name="displayName"
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               placeholder="Amit Kumar"
@@ -149,17 +153,21 @@ export function DashboardEmptyState({
             />
           </label>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            <label>
+            <label htmlFor="create-profile-slug">
               <span>Slug (optional)</span>
               <input
+                id="create-profile-slug"
+                name="slug"
                 value={newSlug}
                 onChange={(e) => setNewSlug(e.target.value)}
                 placeholder="amit"
               />
             </label>
-            <label>
+            <label htmlFor="create-profile-timezone">
               <span>Timezone</span>
               <input
+                id="create-profile-timezone"
+                name="timezone"
                 value={timezone}
                 onChange={(e) => setTimezone(e.target.value)}
                 placeholder="Asia/Kolkata"
@@ -167,17 +175,21 @@ export function DashboardEmptyState({
             </label>
           </div>
           <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 10 }}>
-            <label>
+            <label htmlFor="create-profile-github">
               <span>GitHub username (optional)</span>
               <input
+                id="create-profile-github"
+                name="githubUsername"
                 value={githubUsername}
                 onChange={(e) => setGithubUsername(e.target.value)}
                 placeholder="octocat"
               />
             </label>
-            <label>
+            <label htmlFor="create-profile-leetcode">
               <span>LeetCode username (optional)</span>
               <input
+                id="create-profile-leetcode"
+                name="leetcodeUsername"
                 value={leetcodeUsername}
                 onChange={(e) => setLeetcodeUsername(e.target.value)}
                 placeholder="neal_wu"

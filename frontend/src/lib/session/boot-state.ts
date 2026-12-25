@@ -1,4 +1,4 @@
-import { formatApiError, isApiError } from "@/lib/api/errors";
+import { ApiError, formatApiError, isApiError } from "@/lib/api/errors";
 import type { ApiErrorCategory } from "@/types/api/common";
 
 export type SessionBootStatus =
@@ -99,4 +99,36 @@ export function resolveSessionBadgeLabel(
     case "error":
       return "SESSION ERROR";
   }
+}
+
+/**
+ * Prevent workspace pages from mounting and issuing profile/analytics requests
+ * while initial POST /api/v1/session handshake is still in flight.
+ */
+export function shouldDeferWorkspaceBoot(status: SessionBootStatus): boolean {
+  return status === "initializing";
+}
+
+/**
+ * Initialize or reuse the anonymous session via POST /api/v1/session, then
+ * immediately verify with GET /api/v1/session that the browser actually stored
+ * and transmitted the HttpOnly session cookie (avoiding false "ACTIVE" states
+ * when third-party cookie rules drop Set-Cookie).
+ */
+export async function verifyAndInitializeSession<T extends { active: boolean }>(
+  initFn: () => Promise<T>,
+  statusFn: () => Promise<T>,
+): Promise<T> {
+  await initFn();
+  const verified = await statusFn();
+  if (!verified.active) {
+    throw new ApiError({
+      status: 401,
+      category: "unauthorized",
+      message:
+        "Anonymous session cookie was not stored or transmitted by the browser. Ensure same-origin API proxying or first-party cookie support is active.",
+      url: "/api/v1/session",
+    });
+  }
+  return verified;
 }

@@ -8,6 +8,8 @@ import {
   classifySessionBootError,
   createSingleFlightBoot,
   resolveSessionBadgeLabel,
+  shouldDeferWorkspaceBoot,
+  verifyAndInitializeSession,
 } from "@/lib/session/boot-state";
 import { performSessionReplacement } from "@/lib/session/reset";
 import { CHART_COLORS } from "@/lib/theme/chart-colors";
@@ -189,7 +191,7 @@ test("performSessionReplacement clears query caches and issues a fresh anonymous
       assert.equal(queryClient.getQueryData(queryKeys.profiles.list()), undefined);
       assert.deepEqual(
         captured.map((item) => item.method),
-        ["DELETE", "POST"],
+        ["DELETE", "POST", "GET"],
       );
     } finally {
       restore();
@@ -354,10 +356,44 @@ test("Graceful session boot handling: configuration, network unavailability, gen
       assert.equal(recovered.masked_id, "sess_live...99aa");
       assert.equal(seenCredentials[1], "include");
       assert.equal(resolveSessionBadgeLabel("ready", recovered.masked_id, recovered.active), "sess_live...99aa");
+      assert.equal(shouldDeferWorkspaceBoot("initializing"), true);
+      assert.equal(shouldDeferWorkspaceBoot("ready"), false);
+      assert.equal(shouldDeferWorkspaceBoot("unavailable"), false);
+      assert.equal(shouldDeferWorkspaceBoot("unconfigured"), false);
+      assert.equal(shouldDeferWorkspaceBoot("error"), false);
     } finally {
       globalThis.fetch = originalFetch;
       if (originalBaseUrl === undefined) delete process.env.NEXT_PUBLIC_API_BASE_URL;
       else process.env.NEXT_PUBLIC_API_BASE_URL = originalBaseUrl;
     }
   });
+
+  await t.test(
+    "verifyAndInitializeSession rejects false-active state when browser drops HttpOnly cookie",
+    async () => {
+      const issued = makeSessionStatus({ active: true, masked_id: "sess_issued...11aa" });
+      const activeConfirm = makeSessionStatus({ active: true, masked_id: "sess_issued...11aa" });
+      const missingCookieStatus = makeSessionStatus({ active: false, masked_id: null });
+
+      const ok = await verifyAndInitializeSession(
+        async () => issued,
+        async () => activeConfirm,
+      );
+      assert.equal(ok.active, true);
+      assert.equal(ok.masked_id, "sess_issued...11aa");
+
+      await assert.rejects(
+        () =>
+          verifyAndInitializeSession(
+            async () => issued,
+            async () => missingCookieStatus,
+          ),
+        (err: unknown) =>
+          err instanceof ApiError &&
+          err.status === 401 &&
+          err.category === "unauthorized" &&
+          err.message.includes("cookie was not stored"),
+      );
+    },
+  );
 });

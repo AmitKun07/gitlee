@@ -2,6 +2,7 @@ import {
   DEFAULT_REQUEST_TIMEOUT_MS,
   getApiBaseUrl,
   resolveApiUrl,
+  shouldUseSameOriginProxy,
   validateApiBaseUrl,
 } from "@/lib/api/config";
 import {
@@ -78,7 +79,14 @@ export class ApiClient {
   ): Promise<TResponse> {
     const rawBaseUrl = this.baseUrlOverride ?? options.baseUrl ?? getApiBaseUrl();
     const configValidation = validateApiBaseUrl(rawBaseUrl);
-    const url = resolveApiUrl(path, { baseUrl: configValidation.baseUrl, params: options.params });
+    const useProxy =
+      !this.baseUrlOverride &&
+      !options.baseUrl &&
+      typeof window !== "undefined" &&
+      shouldUseSameOriginProxy(configValidation.baseUrl, window.location.hostname);
+
+    const effectiveBase = useProxy ? "" : configValidation.baseUrl;
+    const url = resolveApiUrl(path, { baseUrl: effectiveBase, params: options.params });
 
     if (
       !configValidation.valid &&

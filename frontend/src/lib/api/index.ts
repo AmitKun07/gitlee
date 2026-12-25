@@ -2,9 +2,12 @@ export { ApiClient, apiClient, apiRequest } from "@/lib/api/client";
 export type { ApiClientConfig, ApiRequestOptions, QueryParams, QueryParamValue } from "@/lib/api/client";
 export {
   DEFAULT_REQUEST_TIMEOUT_MS,
+  areHostnamesSameSite,
   getApiBaseUrl,
+  getEffectiveBrowserBaseUrl,
   getSiteUrl,
   resolveApiUrl,
+  shouldUseSameOriginProxy,
   validateApiBaseUrl,
 } from "@/lib/api/config";
 export type { ApiConfigValidation } from "@/lib/api/config";

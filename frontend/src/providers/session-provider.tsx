@@ -14,10 +14,12 @@ import {
 import {
   classifySessionBootError,
   createSingleFlightBoot,
+  verifyAndInitializeSession,
   type SessionBootStatus,
 } from "@/lib/session/boot-state";
 import { performSessionReplacement } from "@/lib/session/reset";
 import {
+  getSessionStatus,
   initializeOrReuseSession,
   refreshSession as apiRefreshSession,
   updateSessionPreferences as apiUpdatePreferences,
@@ -47,7 +49,9 @@ export interface SessionContextValue {
 
 const SessionContext = createContext<SessionContextValue | null>(null);
 
-const bootSessionOnce = createSingleFlightBoot(initializeOrReuseSession);
+const bootSessionOnce = createSingleFlightBoot(() =>
+  verifyAndInitializeSession(initializeOrReuseSession, getSessionStatus),
+);
 
 export function SessionProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();

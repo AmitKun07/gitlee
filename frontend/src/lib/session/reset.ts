@@ -1,5 +1,6 @@
 import type { QueryClient } from "@tanstack/react-query";
-import { initializeOrReuseSession, revokeSession } from "@/services/session";
+import { verifyAndInitializeSession } from "@/lib/session/boot-state";
+import { getSessionStatus, initializeOrReuseSession, revokeSession } from "@/services/session";
 import type { SessionStatusResponse } from "@/types/session";
 
 export async function performSessionReplacement(
@@ -16,5 +17,5 @@ export async function performSessionReplacement(
   }
   queryClient.clear();
   options?.onWorkspaceSlugClear?.();
-  return initializeOrReuseSession();
+  return verifyAndInitializeSession(initializeOrReuseSession, getSessionStatus);
 }
