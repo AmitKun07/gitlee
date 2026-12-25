@@ -1,0 +1,50 @@
+[Unit]
+Description=Gitlee FastAPI Production API Service (Native Virtualenv)
+Documentation=https://github.com/AmitKun07/gitlee/blob/main/docs/deployment/oracle-vm-deployment.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gitlee
+Group=gitlee
+WorkingDirectory=/opt/gitlee/backend
+Environment=GITLEE_ENV=production
+Environment=GITLEE_ENV_FILE=/etc/gitlee/.env.production
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/gitlee/.env.production
+
+# Single worker bound strictly to loopback on 1 GB RAM Oracle VM (Nginx proxies 80/443 -> 127.0.0.1:8000)
+ExecStart=/bin/sh -c 'exec /opt/gitlee/backend/.venv/bin/uvicorn app.main:app --host "${API_HOST:-127.0.0.1}" --port "${API_PORT:-8000}" --workers "${UVICORN_WORKERS:-1}" --proxy-headers'
+
+Restart=on-failure
+RestartSec=5s
+StartLimitIntervalSec=120
+StartLimitBurst=5
+TimeoutStopSec=30
+KillSignal=SIGTERM
+KillMode=mixed
+
+# 1 GB RAM safety budgets
+MemoryHigh=320M
+MemoryMax=420M
+
+# Logging via journald (secrets redacted by app.core.logging)
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=gitlee-api
+
+# Service isolation / hardening
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/gitlee/logs
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

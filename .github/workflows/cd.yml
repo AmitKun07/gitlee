@@ -1,83 +1,118 @@
-name: Gitlee CD (Backend Image & Deployment Plan)
+name: Gitlee CD (Oracle Cloud Systemd Deploy & Rollback)
 
 on:
-  push:
-    branches: [main]
-    tags: ["v*"]
   workflow_dispatch:
     inputs:
       deploy_environment:
         description: "Target deployment environment"
         required: true
-        default: "staging"
+        default: "production"
         type: choice
         options:
           - staging
           - production
-      push_images:
-        description: "Push immutable Git SHA backend image to GHCR"
+      target_ref:
+        description: "Git ref or commit SHA to deploy/rollback on Oracle VM"
         required: true
-        default: true
-        type: boolean
+        default: "origin/main"
+        type: string
 
 concurrency:
   group: gitlee-cd-${{ github.ref }}
   cancel-in-progress: false
 
-env:
-  REGISTRY: ghcr.io
-
 jobs:
-  build-and-publish-backend:
-    name: Build & Publish Immutable Backend Image (Oracle VM)
+  pre-deploy-verify:
+    name: Pre-Deployment Validation (Backend, Frontend, Config Audit)
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      image_tag: ${{ github.sha }}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_USER: gitlee
+          POSTGRES_PASSWORD: gitlee
+          POSTGRES_DB: gitlee
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U gitlee -d gitlee"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
     steps:
       - uses: actions/checkout@v4
-
-      - uses: docker/setup-buildx-action@v3
-
-      - name: Log in to Container Registry (GHCR)
-        if: ${{ github.event.inputs.push_images != 'false' }}
-        uses: docker/login-action@v3
+      - uses: actions/setup-python@v5
         with:
-          registry: ${{ env.REGISTRY }}
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Build and push gitlee-backend image
-        uses: docker/build-push-action@v6
+          python-version: "3.13"
+      - uses: actions/setup-node@v4
         with:
-          context: ./backend
-          push: ${{ github.event_name != 'pull_request' && github.event.inputs.push_images != 'false' }}
-          tags: |
-            ${{ env.REGISTRY }}/${{ github.repository_owner }}/gitlee-backend:${{ github.sha }}
-            ${{ env.REGISTRY }}/${{ github.repository_owner }}/gitlee-backend:latest
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+      - name: Backend Ruff & Pytest
+        working-directory: backend
+        env:
+          GITLEE_ENV: test
+          POSTGRES_HOST: localhost
+          POSTGRES_USER: gitlee
+          POSTGRES_PASSWORD: gitlee
+          POSTGRES_DB: gitlee
+          REDIS_URL: redis://localhost:6379/15
+        run: |
+          pip install -r requirements-dev.txt
+          ruff check app tests alembic
+          pytest -v
+      - name: Frontend Lint, Typecheck, Test & Build
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run lint
+          npm run typecheck
+          npm run test
+          npm run build
+      - name: Validate deployment scripts & env templates
+        run: |
+          for script in scripts/*.sh; do bash -n "$script"; done
+          ! grep -rnE "trycloudflare\.com|npg_[A-Za-z0-9]+|ep-dawn-cell|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}" \
+            .env.example .env.production.example .env.test.example frontend/.env.example infrastructure/ scripts/
 
-  controlled-deploy-plan:
-    name: Controlled Oracle & Vercel Rollout Specification
-    needs: build-and-publish-backend
+  deploy-oracle-vm:
+    name: Deploy to Oracle VM via SSH (Systemd)
+    needs: pre-deploy-verify
     runs-on: ubuntu-latest
-    environment: ${{ github.event.inputs.deploy_environment || 'staging' }}
+    environment: ${{ github.event.inputs.deploy_environment || 'production' }}
     steps:
-      - uses: actions/checkout@v4
-      - name: Validate Oracle production Compose manifest
+      - name: Verify Oracle SSH deployment secrets
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_SSH_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_SSH_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
         run: |
-          cp .env.production.example .env.ci.tmp
-          docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file .env.ci.tmp config -q
-          rm -f .env.ci.tmp
-      - name: Print manual/Systemd Oracle rollout instructions
+          if [ -z "$SSH_HOST" ] || [ -z "$SSH_USER" ] || [ -z "$SSH_KEY" ]; then
+            echo "ERROR: Configure ORACLE_SSH_HOST, ORACLE_SSH_USER, and ORACLE_SSH_KEY in GitHub Environment secrets before running CD."
+            exit 1
+          fi
+      - name: Execute idempotent Oracle deployment over SSH
+        env:
+          SSH_HOST: ${{ secrets.ORACLE_SSH_HOST }}
+          SSH_USER: ${{ secrets.ORACLE_SSH_USER }}
+          SSH_KEY: ${{ secrets.ORACLE_SSH_KEY }}
+          SSH_PORT: ${{ secrets.ORACLE_SSH_PORT || '22' }}
+          TARGET_REF: ${{ github.event.inputs.target_ref || 'origin/main' }}
         run: |
-          echo "Target immutable backend image: ${REGISTRY}/${GITHUB_REPOSITORY_OWNER}/gitlee-backend:${{ needs.build-and-publish-backend.outputs.image_tag }}"
-          echo "Frontend deploys automatically via Vercel Git integration (Root Directory: frontend)."
-          echo "On Oracle VM (/opt/gitlee):"
-          echo "  1. Backup Neon DB before migrations: pg_dump \"\$DIRECT_DATABASE_URL\" -Fc > pre-deploy.dump"
-          echo "  2. Update GITLEE_BACKEND_IMAGE in /opt/gitlee/.env"
-          echo "  3. docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file /opt/gitlee/.env pull backend"
-          echo "  4. docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file /opt/gitlee/.env run --rm migrate"
-          echo "  5. sudo systemctl reload gitlee"
-          echo "  6. Verify https://api.example.com/health/ready"
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_KEY" > ~/.ssh/oracle_deploy
+          chmod 600 ~/.ssh/oracle_deploy
+          ssh-keyscan -p "$SSH_PORT" -H "$SSH_HOST" >> ~/.ssh/known_hosts
+          ssh -i ~/.ssh/oracle_deploy -p "$SSH_PORT" -o StrictHostKeyChecking=yes "${SSH_USER}@${SSH_HOST}" \
+            "sudo bash /opt/gitlee/scripts/deploy_oracle.sh --ref '${TARGET_REF}'"
+          shred -u ~/.ssh/oracle_deploy || rm -f ~/.ssh/oracle_deploy

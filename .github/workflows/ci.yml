@@ -112,3 +112,28 @@ jobs:
           push: false
           load: false
           tags: gitlee-frontend:${{ github.sha }}
+
+  config-and-security:
+    name: Configuration, Templates & Deployment Script Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate deployment shell script syntax
+        run: |
+          for script in scripts/*.sh; do
+            bash -n "$script"
+          done
+      - name: Verify example env files contain no leaked credentials or temporary tunnel URLs
+        run: |
+          if grep -rnE "trycloudflare\.com|npg_[A-Za-z0-9]+|ep-dawn-cell|ghp_[A-Za-z0-9]{10,}|github_pat_[A-Za-z0-9_]{10,}" \
+            .env.example .env.production.example .env.test.example frontend/.env.example \
+            infrastructure/ scripts/; then
+            echo "ERROR: Real credentials or temporary quick tunnel URLs detected in tracked templates/infra."
+            exit 1
+          fi
+      - name: Check tracked environment files policy
+        run: |
+          if git ls-files | grep -E '(^|/)\.env(\.(production|local|test))?$'; then
+            echo "ERROR: Live .env / .env.production file is tracked in Git!"
+            exit 1
+          fi
