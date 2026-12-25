@@ -331,14 +331,14 @@ def test_upstash_plain_redis_url_auto_upgrades_to_tls_and_placeholder_hosts_fail
         gitlee_env="production",
         environment="production",
         database_url=(
-            "postgresql://u:p@ep-dawn-cell-pooler.ap-southeast-1.aws.neon.tech/"
-            "neondb?sslmode=require"
+            "postgresql://u:p@ep-cool-123-pooler.ap-south-1.aws.neon.tech/"
+            "gitlee?sslmode=require"
         ),
         direct_database_url=(
-            "postgresql://u:p@ep-dawn-cell.ap-southeast-1.aws.neon.tech/"
-            "neondb?sslmode=require"
+            "postgresql://u:p@ep-cool-123.ap-south-1.aws.neon.tech/"
+            "gitlee?sslmode=require"
         ),
-        redis_url="redis://default:tok123@natural-elephant-262093.upstash.io:6379",
+        redis_url="redis://default:tok123@fun-crab-12345.upstash.io:6379",
         cors_origins=["https://app.example.com"],
     )
     assert upstash_plain.redis_url.startswith("rediss://")

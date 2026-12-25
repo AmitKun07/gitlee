@@ -343,6 +343,8 @@ class Settings(BaseSettings):
     log_format: Literal["auto", "console", "json"] = "auto"
 
     api_v1_prefix: str = "/api/v1"
+    api_host: str = "127.0.0.1"
+    api_port: int = 8000
     cors_origins: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
@@ -485,6 +487,13 @@ class Settings(BaseSettings):
     def _validate_positive_worker_count(cls, value: int) -> int:
         if value < 1:
             raise ValueError("Worker count and concurrency must be at least 1")
+        return value
+
+    @field_validator("api_port")
+    @classmethod
+    def _validate_api_port_range(cls, value: int) -> int:
+        if value < 1 or value > 65535:
+            raise ValueError("api_port must be between 1 and 65535")
         return value
 
     @model_validator(mode="after")

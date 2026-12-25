@@ -50,6 +50,7 @@ services:
     restart: always
     depends_on: !override {}
     environment:
+      GITLEE_ENV: production
       ENVIRONMENT: production
       LOG_FORMAT: json
       GITLEE_REDIS_SINGLE_DB: ${GITLEE_REDIS_SINGLE_DB:-true}
@@ -64,6 +65,7 @@ services:
     restart: always
     depends_on: !override {}
     environment:
+      GITLEE_ENV: production
       ENVIRONMENT: production
       LOG_FORMAT: json
       GITLEE_REDIS_SINGLE_DB: ${GITLEE_REDIS_SINGLE_DB:-true}

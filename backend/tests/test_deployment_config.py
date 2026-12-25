@@ -154,3 +154,61 @@ def test_celery_app_respects_disabled_beat_and_concurrency() -> None:
     assert celery_mod.build_beat_schedule(False) == {}
     assert "gitlee-cleanup-expired-sessions" in celery_mod.build_beat_schedule(True)
     _ = MagicMock(return_value=datetime.now(UTC))
+
+
+def test_api_bind_settings_and_trusted_cloudflare_ip_hash() -> None:
+    from pydantic import ValidationError
+
+    from app.core.rate_limit import get_client_ip_hash
+
+    default_cfg = Settings(_env_file=None)
+    assert default_cfg.api_host == "127.0.0.1"
+    assert default_cfg.api_port == 8000
+
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, api_port=0)
+    with pytest.raises(ValidationError):
+        Settings(_env_file=None, api_port=70000)
+
+    trusted_cfg = Settings(_env_file=None, gitlee_trusted_proxy_headers=True)
+    req_cf = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/health",
+            "headers": [
+                (b"cf-connecting-ip", b"203.0.113.55"),
+                (b"x-forwarded-for", b"198.51.100.2, 10.0.1.86"),
+            ],
+            "client": ("127.0.0.1", 54321),
+        }
+    )
+    req_direct_match = Request(
+        {
+            "type": "http",
+            "method": "GET",
+            "path": "/api/v1/health",
+            "headers": [(b"cf-connecting-ip", b"203.0.113.55")],
+            "client": ("127.0.0.1", 11111),
+        }
+    )
+    assert get_client_ip_hash(req_cf, trusted_cfg) == get_client_ip_hash(
+        req_direct_match, trusted_cfg
+    )
+
+
+def test_example_env_templates_contain_no_secrets_or_tunnel_urls() -> None:
+    from pathlib import Path
+
+    repo_root = Path(__file__).resolve().parents[2]
+    templates = [
+        repo_root / ".env.example",
+        repo_root / ".env.production.example",
+        repo_root / ".env.test.example",
+        repo_root / "frontend" / ".env.example",
+    ]
+    forbidden_markers = ("trycloudflare.com", "npg_", "ghp_", "github_pat_", "ep-dawn-cell")
+    for template_path in templates:
+        text = template_path.read_text(encoding="utf-8")
+        for marker in forbidden_markers:
+            assert marker not in text, f"Unexpected marker '{marker}' found in {template_path}"

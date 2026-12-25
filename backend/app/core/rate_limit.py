@@ -26,11 +26,11 @@ def get_client_ip_hash(request: Request, settings: Settings) -> str:
     """Return a SHA-256 truncated hash of the client IP without storing raw IPs."""
     client_host = request.client.host if request.client else "unknown"
     if settings.gitlee_trusted_proxy_headers:
-        forwarded_for = request.headers.get("x-forwarded-for")
-        if forwarded_for:
-            first_hop = forwarded_for.split(",", 1)[0].strip()
-            if first_hop:
-                client_host = first_hop
+        cf_connecting_ip = (request.headers.get("cf-connecting-ip") or "").strip()
+        forwarded_for = request.headers.get("x-forwarded-for") or ""
+        first_xff = forwarded_for.split(",", 1)[0].strip() if forwarded_for else ""
+        real_ip = (request.headers.get("x-real-ip") or "").strip()
+        client_host = cf_connecting_ip or first_xff or real_ip or client_host
     return hashlib.sha256(client_host.encode("utf-8")).hexdigest()[:16]
 
 
