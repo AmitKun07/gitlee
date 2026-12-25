@@ -340,3 +340,160 @@ def test_sync_github_user_task_celery_metadata() -> None:
     assert sync_github_user_task.max_retries == 3
     assert sync_github_user_task.acks_late is True
     assert sync_github_user_task.retry_backoff is True
+
+
+async def test_github_placeholder_and_absent_token_public_rest_succeeds() -> None:
+    seen_auth_headers: list[str | None] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_auth_headers.append(request.headers.get("authorization"))
+        if request.headers.get("authorization"):
+            return httpx.Response(401, json={"message": "Bad credentials"})
+        if request.url.path == "/users/AmitKun07":
+            return httpx.Response(
+                200,
+                json={
+                    "id": 99001,
+                    "login": "AmitKun07",
+                    "name": "Amit Kumar",
+                    "html_url": "https://github.com/AmitKun07",
+                    "public_repos": 12,
+                    "followers": 3,
+                    "following": 5,
+                },
+            )
+        if request.url.path == "/users/AmitKun07/events/public":
+            return httpx.Response(200, json=[])
+        return httpx.Response(404)
+
+    for raw_token in (None, "", "REPLACE_WITH_GITHUB_PAT"):
+        seen_auth_headers.clear()
+        settings = Settings(_env_file=None, github_token=raw_token, integration_max_retries=0)
+        assert settings.github_token is None
+
+        client = GitHubClient(settings=settings, transport=httpx.MockTransport(handler))
+        try:
+            assert client.has_token is False
+            details = await GitHubProfileAdapter(client).get_profile_details("AmitKun07")
+            assert details.username == "AmitKun07"
+            assert details.public_repos == 12
+            events = await GitHubActivityAdapter(client).get_recent_events("AmitKun07")
+            assert events == []
+            assert seen_auth_headers == [None, None]
+        finally:
+            await client.aclose()
+
+        # Without a mock transport override, GraphQL requires an active token.
+        live_client = GitHubClient(settings=settings)
+        try:
+            with pytest.raises(ProviderAuthenticationError, match="GITHUB_TOKEN"):
+                await GitHubContributionAdapter(live_client).get_contributions("AmitKun07")
+        finally:
+            await live_client.aclose()
+
+
+async def test_github_invalid_token_falls_back_on_public_rest_but_fails_graphql(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    seen_auth_headers: list[tuple[str, str | None]] = []
+    secret_invalid_token = "ghp_invalidexpiredtoken999999"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        auth = request.headers.get("authorization")
+        seen_auth_headers.append((request.url.path, auth))
+        if auth is not None:
+            return httpx.Response(401, json={"message": "Bad credentials"})
+        if request.url.path == "/users/AmitKun07":
+            return httpx.Response(
+                200,
+                json={
+                    "id": 99001,
+                    "login": "AmitKun07",
+                    "name": "Amit Kumar",
+                    "html_url": "https://github.com/AmitKun07",
+                    "public_repos": 12,
+                    "followers": 3,
+                    "following": 5,
+                },
+            )
+        return httpx.Response(404)
+
+    settings = Settings(
+        _env_file=None, github_token=secret_invalid_token, integration_max_retries=0
+    )
+    client = GitHubClient(settings=settings, transport=httpx.MockTransport(handler))
+    try:
+        details = await GitHubProfileAdapter(client).get_profile_details("AmitKun07")
+        assert details.username == "AmitKun07"
+        assert client.has_token is False
+        assert seen_auth_headers == [
+            ("/users/AmitKun07", f"Bearer {secret_invalid_token}"),
+            ("/users/AmitKun07", None),
+        ]
+        assert secret_invalid_token not in caplog.text
+
+        # GraphQL must never silently drop auth and must still raise ProviderAuthenticationError.
+        with pytest.raises(ProviderAuthenticationError, match="rejected"):
+            await GitHubContributionAdapter(client).get_contributions("AmitKun07")
+    finally:
+        await client.aclose()
+
+
+async def test_github_valid_token_sends_bearer_on_rest_and_graphql() -> None:
+    seen_auth_headers: list[tuple[str, str | None]] = []
+    valid_token = "ghp_validtoken1234567890"
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        auth = request.headers.get("authorization")
+        seen_auth_headers.append((request.url.path, auth))
+        if auth != f"Bearer {valid_token}":
+            return httpx.Response(401, json={"message": "Bad credentials"})
+        if request.url.path == "/users/AmitKun07":
+            return httpx.Response(
+                200,
+                json={
+                    "id": 99001,
+                    "login": "AmitKun07",
+                    "name": "Amit Kumar",
+                    "html_url": "https://github.com/AmitKun07",
+                    "public_repos": 15,
+                    "followers": 4,
+                    "following": 6,
+                },
+            )
+        return httpx.Response(
+            200,
+            json={
+                "data": {
+                    "user": {
+                        "contributionsCollection": {
+                            "contributionCalendar": {
+                                "weeks": [
+                                    {
+                                        "contributionDays": [
+                                            {"date": "2026-12-24", "contributionCount": 4}
+                                        ]
+                                    }
+                                ]
+                            }
+                        }
+                    }
+                }
+            },
+        )
+
+    settings = Settings(_env_file=None, github_token=valid_token, integration_max_retries=0)
+    client = GitHubClient(settings=settings, transport=httpx.MockTransport(handler))
+    try:
+        assert client.has_token is True
+        details = await GitHubProfileAdapter(client).get_profile_details("AmitKun07")
+        assert details.public_repos == 15
+        contribs = await GitHubContributionAdapter(client).get_contributions("AmitKun07")
+        assert len(contribs) == 1
+        assert contribs[0].contribution_count == 4
+        assert seen_auth_headers == [
+            ("/users/AmitKun07", f"Bearer {valid_token}"),
+            ("/graphql", f"Bearer {valid_token}"),
+        ]
+    finally:
+        await client.aclose()

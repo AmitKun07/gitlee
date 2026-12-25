@@ -218,6 +218,34 @@ _TEMPLATE_HOST_MARKERS: tuple[str, ...] = (
 )
 
 
+_TEMPLATE_TOKEN_MARKERS: tuple[str, ...] = (
+    "replace_with",
+    "replace-with",
+    "your_github",
+    "your-github",
+    "your_token",
+    "your-token",
+    "example_token",
+    "placeholder",
+    "changeme",
+)
+
+
+def sanitize_github_token(raw_token: object) -> str | None:
+    """Normalize empty or template placeholder GitHub tokens to None."""
+    if raw_token is None or not isinstance(raw_token, str):
+        return None
+    cleaned = raw_token.strip()
+    if not cleaned:
+        return None
+    lowered = cleaned.lower()
+    if (lowered.startswith("<") and lowered.endswith(">")) or any(
+        marker in lowered for marker in _TEMPLATE_TOKEN_MARKERS
+    ):
+        return None
+    return cleaned
+
+
 def _has_template_placeholder_host(raw_url: str | None) -> str | None:
     if not raw_url:
         return None
@@ -423,7 +451,6 @@ class Settings(BaseSettings):
         "direct_database_url",
         "celery_broker_url",
         "celery_result_backend",
-        "github_token",
         "gitlee_session_cookie_domain",
         "gitlee_ai_api_key",
         "gitlee_error_tracking_dsn",
@@ -435,6 +462,11 @@ class Settings(BaseSettings):
         if isinstance(value, str) and not value.strip():
             return None
         return value
+
+    @field_validator("github_token", mode="before")
+    @classmethod
+    def _sanitize_github_token_field(cls, value: object) -> str | None:
+        return sanitize_github_token(value)
 
     @field_validator("redis_url", mode="before")
     @classmethod

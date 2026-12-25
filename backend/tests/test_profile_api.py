@@ -10,7 +10,11 @@ from app.api.v1.endpoints.profiles import (
     get_profile_service,
 )
 from app.db.session import get_db_session
-from app.integrations.base import ProviderNotFoundError, ProviderRateLimitError
+from app.integrations.base import (
+    ProviderAuthenticationError,
+    ProviderNotFoundError,
+    ProviderRateLimitError,
+)
 from app.main import app
 from app.repositories.exceptions import (
     DuplicateProfileError,
@@ -197,6 +201,15 @@ async def test_profile_link_unlink_and_lookup_endpoints() -> None:
             assert (
                 await client.post("/api/v1/profiles/amit/github", json={"username": "missing"})
             ).status_code == 404
+
+            service.link_github_account.side_effect = ProviderAuthenticationError(
+                "GitHub rejected token"
+            )
+            auth_err_resp = await client.post(
+                "/api/v1/profiles/amit/github", json={"username": "AmitKun07"}
+            )
+            assert auth_err_resp.status_code == 424
+            assert "provider authentication error" in auth_err_resp.json()["detail"].lower()
 
             service.link_leetcode_account.side_effect = ProviderRateLimitError("rate limited")
             assert (

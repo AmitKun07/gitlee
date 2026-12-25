@@ -101,7 +101,10 @@ def _raise_provider_http_error(exc: IntegrationError) -> None:
             status_code=status.HTTP_429_TOO_MANY_REQUESTS, detail=str(exc)
         ) from exc
     if isinstance(exc, ProviderAuthenticationError):
-        raise HTTPException(status_code=status.HTTP_502_BAD_GATEWAY, detail=str(exc)) from exc
+        raise HTTPException(
+            status_code=status.HTTP_424_FAILED_DEPENDENCY,
+            detail=f"Upstream provider authentication error: {exc}",
+        ) from exc
     if isinstance(exc, ProviderConnectionError):
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,

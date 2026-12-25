@@ -192,6 +192,7 @@ class SyncOrchestrationService:
             await self._invalidate_github_cache(developer_slug, github_username, profile.id)
             return await self._sync_job_repo.mark_succeeded(job.id, records_processed=processed)
         except Exception as exc:
+            await self._invalidate_github_cache(developer_slug, github_username, profile.id)
             await self._sync_job_repo.mark_failed(job.id, str(exc))
             raise
 

@@ -1,8 +1,9 @@
+import logging
 from typing import Any
 
 import httpx
 
-from app.core.config import Settings, get_settings
+from app.core.config import Settings, get_settings, sanitize_github_token
 from app.integrations.base import (
     BaseHTTPClient,
     ProviderAuthenticationError,
@@ -10,6 +11,8 @@ from app.integrations.base import (
     ProviderResponseError,
     RetryPolicy,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class GitHubClient(BaseHTTPClient):
@@ -21,14 +24,14 @@ class GitHubClient(BaseHTTPClient):
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
         resolved = settings or get_settings()
-        self._has_token = bool(resolved.github_token)
+        self._token = sanitize_github_token(resolved.github_token)
+        self._has_token = bool(self._token)
+        self._token_rejected = False
         headers = {
             "Accept": "application/vnd.github+json",
             "User-Agent": "Gitlee-Backend/0.1.0",
             "X-GitHub-Api-Version": "2022-11-28",
         }
-        if resolved.github_token:
-            headers["Authorization"] = f"Bearer {resolved.github_token}"
 
         super().__init__(
             base_url=resolved.github_api_base_url,
@@ -42,19 +45,45 @@ class GitHubClient(BaseHTTPClient):
 
     @property
     def has_token(self) -> bool:
-        """Return whether a GitHub API token is configured."""
-        return self._has_token
+        """Return whether a non-placeholder GitHub API token is active."""
+        return self._has_token and not self._token_rejected
+
+    def _auth_headers(self) -> dict[str, str] | None:
+        if self._token and not self._token_rejected:
+            return {"Authorization": f"Bearer {self._token}"}
+        return None
+
+    async def _request_public_rest(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+    ) -> Any:
+        auth_headers = self._auth_headers()
+        if auth_headers is None:
+            return await self.request_json(method, path, params=params)
+        try:
+            return await self.request_json(method, path, params=params, headers=auth_headers)
+        except ProviderAuthenticationError:
+            self._token_rejected = True
+            logger.warning(
+                "GitHub rejected configured GITHUB_TOKEN (HTTP 401) for public endpoint %s; "
+                "retrying without Authorization header.",
+                path,
+            )
+            return await self.request_json(method, path, params=params)
 
     async def fetch_user(self, username: str) -> dict[str, Any]:
         """Fetch raw GitHub user profile JSON."""
-        payload = await self.request_json("GET", f"/users/{username}")
+        payload = await self._request_public_rest("GET", f"/users/{username}")
         return dict(payload)
 
     async def fetch_user_events(
         self, username: str, *, page: int = 1, per_page: int = 30
     ) -> list[dict[str, Any]]:
         """Fetch raw public GitHub activity events for a user."""
-        payload = await self.request_json(
+        payload = await self._request_public_rest(
             "GET",
             f"/users/{username}/events/public",
             params={"per_page": per_page, "page": page},
@@ -65,17 +94,32 @@ class GitHubClient(BaseHTTPClient):
         self, query: str, variables: dict[str, Any] | None = None
     ) -> dict[str, Any]:
         """Execute a GitHub GraphQL query against /graphql and validate GraphQL errors."""
+        if self._token_rejected:
+            raise ProviderAuthenticationError(
+                "GitHub rejected the configured GITHUB_TOKEN (HTTP 401) for GraphQL "
+                "contribution calendar access. Configure a valid token in backend/.env.production."
+            )
         if not self._has_token and self._transport is None:
             raise ProviderAuthenticationError(
-                "Authentication required: GitHub GraphQL contributions require GITHUB_TOKEN"
+                "GitHub GraphQL contribution calendar requires a valid GITHUB_TOKEN. "
+                "Public profile and recent events work without a token, but contribution "
+                "history requires configuring a personal access token in backend/.env.production."
             )
-        payload = dict(
-            await self.request_json(
-                "POST",
-                "/graphql",
-                json_body={"query": query, "variables": variables or {}},
+        try:
+            payload = dict(
+                await self.request_json(
+                    "POST",
+                    "/graphql",
+                    json_body={"query": query, "variables": variables or {}},
+                    headers=self._auth_headers(),
+                )
             )
-        )
+        except ProviderAuthenticationError as exc:
+            self._token_rejected = True
+            raise ProviderAuthenticationError(
+                "GitHub rejected the configured GITHUB_TOKEN (HTTP 401) for GraphQL "
+                "contribution calendar access. Configure a valid token in backend/.env.production."
+            ) from exc
         errors = payload.get("errors")
         if errors:
             for err in errors:
